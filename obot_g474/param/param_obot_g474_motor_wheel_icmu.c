@@ -59,7 +59,10 @@ const Param __attribute__ ((section ("flash_param"))) param_store = {
     .main_loop_param.velocity_controller_param.velocity.velocity_filter_frequency_hz = 400,
     .main_loop_param.velocity_controller_param.velocity.output_filter_frequency_hz = 400,
     .main_loop_param.velocity_controller_param.velocity.command_max = 5,
-    .main_loop_param.velocity_controller_param.acceleration_limit = 4,
+    // rad/s^2. Out of the way: the host (obot-rtd, qdd_max and accel_time of the robot's
+    // configuration) limits how fast the wheel speed it sends changes. At 4 this was
+    // what limited the robot, 0.5 m/s^2 on a 250 mm tyre.
+    .main_loop_param.velocity_controller_param.acceleration_limit = 100,
     .main_loop_param.output_encoder.cpr = 65536,
     .main_loop_param.host_timeout = 0,
     .main_loop_param.safe_mode = OPEN,

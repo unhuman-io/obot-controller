@@ -72,9 +72,14 @@ struct Motor {
     }
 };
 
+// count: set to another value for a command to count as one that has come in again
 struct HostCommand {
     static inline obot::MotorCommand command{};
-    static obot::MotorCommand read() { return command; }
+    static inline uint32_t count = 0;
+    static obot::MotorCommand read(uint32_t& count_out) {
+        count_out = count;
+        return command;
+    }
 };
 
 // What the loops hand to the controller policy
@@ -93,12 +98,19 @@ struct Status {
 
 using TestFOC = FOC<foc_param, fast_dt>;
 using TestPolicy = MotorControllerPolicy<controller_param, main_dt, HostCommand>;
+constexpr MotorControllerParam extrapolating_param = [] {
+    MotorControllerParam param = controller_param;
+    param.position_extrapolation_time = 2e-3f;
+    return param;
+}();
+using ExtrapolatingPolicy = MotorControllerPolicy<extrapolating_param, main_dt, HostCommand>;
 
 // The two loops against the motor: 5 fast loops per main loop
+template <typename Policy = TestPolicy>
 struct Rig {
     Motor motor;
     TestFOC foc;
-    TestPolicy policy;
+    Policy policy;
     Status status;
     FOCCommand foc_command;
     void run(float seconds) {
@@ -116,6 +128,34 @@ struct Rig {
         }
     }
 };
+
+// A host that sends the position and the velocity of a 1 rad, 2 Hz sine every
+// ms, to the main loop at 10 kHz. Returns the largest step of the current
+// command from one main loop pass to the next, after the start.
+template <typename Policy>
+float sine_current_step(float& max_position_error) {
+    Rig<Policy> rig;
+    HostCommand::command = {};
+    HostCommand::command.mode_desired = obot::POSITION;
+    const float w = 2 * std::numbers::pi_v<float> * 2;
+    float max_step = 0;
+    max_position_error = 0;
+    for (int i = 0; i < 10000; i++) {   // 1 s of main loop passes
+        const float t = i * main_dt;
+        if (i % 10 == 0) {
+            HostCommand::command.position_desired = std::sin(w * t);
+            HostCommand::command.velocity_desired = w * std::cos(w * t);
+            HostCommand::count++;
+        }
+        const float last_i_q = rig.foc_command.i_q;
+        rig.run(main_dt);
+        if (i > 5000) {
+            max_step = std::fmax(max_step, std::fabs(rig.foc_command.i_q - last_i_q));
+            max_position_error = std::fmax(max_position_error, std::fabs(rig.motor.position - std::sin(w * (t + main_dt))));
+        }
+    }
+    return max_step;
+}
 
 int main() {
     // sincos against libm over several turns
@@ -145,10 +185,17 @@ int main() {
     value.v_q = 4;
     latest.write(value);
     CHECK(latest.read().v_q == 4, "latest value");
+    uint32_t latest_count = 0, latest_count2 = 0;
+    latest.read(latest_count);
+    latest.read(latest_count2);
+    CHECK(latest_count == latest_count2, "latest count: the same for the same value");
+    latest.write(value);
+    latest.read(latest_count2);
+    CHECK(latest_count != latest_count2, "latest count: another for a value written again");
 
     // open: no voltage whatever the command values
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::OPEN;
         HostCommand::command.current_desired = 2;
@@ -158,7 +205,7 @@ int main() {
 
     // current mode: i_q follows, i_d stays at 0, while the motor spins up
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::CURRENT;
         HostCommand::command.current_desired = 1;
@@ -173,7 +220,7 @@ int main() {
     // transpose of the forward one, as in motorlib, so 2/3 of v_q reaches
     // the motor's q axis: steady state i_q = (2/3 v_q - emf) / R
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::VOLTAGE;
         HostCommand::command.voltage.voltage_desired = .25f;
@@ -188,7 +235,7 @@ int main() {
     // revolution from the angle's zero: the half revolution that
     // current_direction = 1 adds on the tmotor.
     {
-        Rig rig;
+        Rig<> rig;
         rig.motor.position = .1f;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::PHASE_LOCK;
@@ -202,7 +249,7 @@ int main() {
 
     // position mode: settles on the target
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::POSITION;
         HostCommand::command.position_desired = 1;
@@ -211,9 +258,36 @@ int main() {
         CHECK(std::fabs(rig.motor.velocity) < .1f, "position mode: at rest, %g rad/s", rig.motor.velocity);
     }
 
+    // a trajectory from a host that is slower than the main loop: without
+    // extrapolation every command is a step in the current, of kp * velocity * 1 ms
+    {
+        float error_hold, error_extrapolated;
+        const float step_hold = sine_current_step<TestPolicy>(error_hold);
+        const float step_extrapolated = sine_current_step<ExtrapolatingPolicy>(error_extrapolated);
+        CHECK(step_hold > .1f, "trajectory at 1 kHz, position held: current steps of %g A", step_hold);
+        // what is left is the step of the desired velocity through kd
+        CHECK(step_extrapolated < .2f * step_hold, "trajectory at 1 kHz, position extrapolated: current steps of %g A", step_extrapolated);
+        CHECK(error_extrapolated <= error_hold, "trajectory at 1 kHz: position error %g rad extrapolated, %g held", error_extrapolated, error_hold);
+    }
+
+    // the extrapolation ends: a command that comes once moves on for 2 ms
+    {
+        Rig<> hold;
+        Rig<ExtrapolatingPolicy> extrapolating;
+        HostCommand::command = {};
+        HostCommand::command.mode_desired = obot::POSITION;
+        HostCommand::command.position_desired = 1;
+        HostCommand::command.velocity_desired = 5;
+        HostCommand::count++;
+        hold.run(1);
+        extrapolating.run(1);
+        const float moved = extrapolating.motor.position - hold.motor.position;
+        CHECK(std::fabs(moved - 5 * 2e-3f) < 1e-3f, "one command with 5 rad/s: %g rad further with 2 ms of extrapolation", moved);
+    }
+
     // velocity mode
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::VELOCITY;
         HostCommand::command.velocity_desired = 20;
@@ -223,7 +297,7 @@ int main() {
 
     // a command with a non finite value is dropped, the previous one stays
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::CURRENT;
         HostCommand::command.current_desired = .5f;
@@ -235,7 +309,7 @@ int main() {
 
     // back to open from a driven mode
     {
-        Rig rig;
+        Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::CURRENT;
         HostCommand::command.current_desired = 1;

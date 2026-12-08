@@ -633,6 +633,7 @@ struct TMotorPWM {
 
 constexpr auto tmotor_controller_param = MotorControllerParam{
     .position = {.kp = 20, .kd = .2f, .command_max = 3, .velocity_filter_frequency_hz = 200},
+    .position_extrapolation_time = 2e-3f,   // two periods of a host at 1 kHz
     .velocity = {.kp = .2f, .ki = 20, .ki_limit = 3, .command_max = 3, .output_filter_frequency_hz = 200},
     .acceleration_limit = 1000,
     .rollover = TMotorFastLoopSensors::rad_per_count * TMotorFastLoopSensors::encoder_rollover,
@@ -657,7 +658,7 @@ struct TMotorSensorPolicy {
 // The host's command, written from the background as frames arrive
 struct TMotorHostCommand {
     static inline constinit Latest<obot::MotorCommand> latest{};
-    static obot::MotorCommand read() { return latest.read(); }
+    static obot::MotorCommand read(uint32_t& count) { return latest.read(count); }
 };
 
 struct TMotorConfig : BasicDefaultConfig {

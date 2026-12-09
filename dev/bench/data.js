@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796768931273,
+  "lastUpdate": 1796787765126,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -177823,6 +177823,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1041.030518,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "leemagnusson@gmail.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8d0e852b8bf341d46b5eb0939bad84c35730e0f",
+          "message": "Wheel configs wl / wr: current sense scale of their boards, wr phase order (#427)\n\n* Wheel configs wl / wr: current sense scale of their boards, wr phase order\n\nmotor_wheel_icmu and motor_wheel_right were copies of motor_wheel, whose adc\ngains are for the original wheel boards' 5 mOhm shunts. The boards they run on\nhave 0.5 mOhm (wl, motor_molex MR2 #238) and 1 mOhm (wr, motor_molex MR0 #105),\nso the real phase current was about 10 and 5 times what the firmware measured:\nthe 5 A start-up phase lock tripped the DRV8323 VDS over-current on wl at\nevery start.\n\n- adc gains per board, with the per-phase calibration from each board's\n  previous firmware\n- wl: amplifier gain 40 (csa_reg 0x2C0)\n- wr: phase_mode 0 and motor encoder direction +1, as found on the robot\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F\n\n* Wheel configs: wr amplifier gain 20, medium drive on the encoder SPI, encoder counters\n\n- wr (1 mOhm shunts): current sense amplifier gain 20 (csa_reg 0x280), 0.04 A\n  per ADC count like wl's board at gain 40\n- both wheel configs: SPI3 clock, data out and chip select at medium drive\n  strength instead of very high. The motor encoder is on single ended wires\n  and its clock is about 10 MHz.\n- motor_wheel (and with it motor_wheel_right): the iC-PZ debug variables\n  (mcrc_cnt, merr, mwarn, mdiag, ...) are in the api, as they are for the\n  iC-MU config\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F\n\n---------\n\nCo-authored-by: leemagnusson <4740150+leemagnusson@users.noreply.github.com>\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T15:57:36-08:00",
+          "tree_id": "cea684e267c35e11cdd4de281cc6be310e6ffa92",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/c8d0e852b8bf341d46b5eb0939bad84c35730e0f"
+        },
+        "date": 1796787763823,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles",
+            "value": 790,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles",
+            "value": 2291,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles",
+            "value": 2299.86,
+            "unit": "cycles",
+            "extra": "2382 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period",
+            "value": 3399.7,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles",
+            "value": 795.282,
+            "unit": "cycles",
+            "extra": "796 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size",
+            "value": 231108,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size",
+            "value": 6916,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size",
+            "value": 231404,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size",
+            "value": 8704,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size",
+            "value": 87416,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used",
+            "value": 2987,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used",
+            "value": 7708,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime",
+            "value": 34349264,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1104.528809,
             "unit": "Hz",
             "extra": "0 times"
           }

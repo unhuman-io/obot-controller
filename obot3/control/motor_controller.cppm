@@ -16,6 +16,13 @@ struct MotorControllerParam {
     PIDParam position{};                        // rad -> A
     float position_velocity_limit = 0;          // rad/s on the desired position, 0: none
     float position_desired_filter_hz = 0;
+    // s, position and impedance modes: between the host's commands the desired position
+    // goes on at the desired velocity, for this long at most after a command. Without
+    // (0) it stays, and a host that sends a trajectory slower than the main loop gets
+    // a step in the position error at each command. A time of two or so of the host's
+    // periods covers a late command. A command that is sent once with a velocity moves
+    // its position by the velocity times this.
+    float position_extrapolation_time = 0;
     PIDParam velocity{};                        // rad/s -> A
     float acceleration_limit = 0;               // rad/s^2 on the desired velocity, 0: none
     PIDParam torque{};                          // Nm -> A
@@ -132,8 +139,9 @@ constexpr bool motor_command_valid(const obot::MotorCommand& command) {
     }
 }
 
-// The main loop's controller policy. HostCommand::read() is the newest
-// obot::MotorCommand from the host. The status needs
+// The main loop's controller policy. HostCommand::read(uint32_t& count) is the newest
+// obot::MotorCommand from the host, and count a number that is another one for
+// every command that has come in (Latest::read does that). The status needs
 //   fast_loop.measured: timestamp, motor_position, motor_velocity, motor_encoder
 //   fast_loop.controller: a FOCStatus
 //   sensors: output_position, torque
@@ -144,12 +152,19 @@ template <MotorControllerParam param, float dt, typename HostCommand>
 struct MotorControllerPolicy {
     template <typename Status>
     typename Status::ExpectedCommand update(const Status& s) {
-        const obot::MotorCommand host_command = HostCommand::read();
+        uint32_t count;
+        const obot::MotorCommand host_command = HostCommand::read(count);
         if (motor_command_valid(host_command)) {
+            if (count != command_count) command_age = 0;
             command = host_command;
         } else {
             invalid_command_count = invalid_command_count + 1;
         }
+        command_count = count;
+        // how far the desired position of this command has gone on since it came
+        const float age = command_age * dt;
+        const float extrapolation_time = age < position_extrapolation_time ? age : position_extrapolation_time;
+        if (command_age < 0x7fffffff) command_age = command_age + 1;
 
         const float motor_position = s.fast_loop.measured.motor_position;
         const float torque = s.sensors.torque;
@@ -172,10 +187,13 @@ struct MotorControllerPolicy {
                 foc.mode = FOCMode::CURRENT;
                 foc.i_q = command.current_desired;
                 break;
-            case obot::POSITION:
+            case obot::POSITION: {
+                obot::MotorCommand extrapolated = command;
+                extrapolated.position_desired += command.velocity_desired * extrapolation_time;
                 foc.mode = FOCMode::CURRENT;
-                foc.i_q = position_controller.step(command, motor_position);
+                foc.i_q = position_controller.step(extrapolated, motor_position);
                 break;
+            }
             case obot::VELOCITY:
                 foc.mode = FOCMode::CURRENT;
                 foc.i_q = velocity_controller.step(command, motor_position);
@@ -184,10 +202,13 @@ struct MotorControllerPolicy {
                 foc.mode = FOCMode::CURRENT;
                 foc.i_q = torque_controller.step(command, torque);
                 break;
-            case obot::IMPEDANCE:
+            case obot::IMPEDANCE: {
+                obot::MotorCommand extrapolated = command;
+                extrapolated.impedance.position_desired += command.impedance.velocity_desired * extrapolation_time;
                 foc.mode = FOCMode::CURRENT;
-                foc.i_q = impedance_controller.step(command, motor_position, torque);
+                foc.i_q = impedance_controller.step(extrapolated, motor_position, torque);
                 break;
+            }
             case obot::VOLTAGE:
                 foc.mode = FOCMode::VOLTAGE;
                 foc.v_q = command.voltage.voltage_desired;
@@ -219,6 +240,9 @@ struct MotorControllerPolicy {
     }
 
     obot::MotorCommand command{};
+    uint32_t command_count = 0;     // HostCommand's count of the command in use
+    uint32_t command_age = 0;       // main loop passes since it came
+    float position_extrapolation_time = param.position_extrapolation_time;  // in use: can be tuned while it runs
     uint8_t mode = obot::OPEN;
     volatile uint32_t invalid_command_count = 0;
     PositionController<param, dt> position_controller{};

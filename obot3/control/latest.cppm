@@ -39,14 +39,24 @@ class Latest {
         sequence_ = sequence + 1;
     }
     T read() const {
+        uint32_t count;
+        return read(count);
+    }
+    // count: the number of writes up to the value that is returned, so a reader can tell
+    // a value that was written again from one it has had before
+    T read(uint32_t& count) const {
         T value;
         for (int tries = 0; tries < 3; tries++) {
             const uint32_t sequence = sequence_;
             value = slots_[sequence & 1];
-            if (sequence_ - sequence < 2) return value;
+            if (sequence_ - sequence < 2) {
+                count = sequence;
+                return value;
+            }
         }
         const uint32_t state = latest_interrupts_off();
-        value = slots_[sequence_ & 1];
+        count = sequence_;
+        value = slots_[count & 1];
         latest_interrupts_restore(state);
         return value;
     }

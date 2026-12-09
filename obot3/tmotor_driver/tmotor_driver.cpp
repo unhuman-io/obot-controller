@@ -291,6 +291,8 @@ constexpr TextVariable text_variables[] = {
     text_float("velocity_filter", [] { return main_loop.controller.position_controller.pid().get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.position_controller.pid().set_velocity_filter_frequency(hz); }),
     text_float("output_filter", [] { return main_loop.controller.position_controller.pid().get_output_filter_frequency(); }, [](float hz) { main_loop.controller.position_controller.pid().set_output_filter_frequency(hz); }),
 
+    TUNE("extrapolation_time", main_loop.controller.position_extrapolation_time),      // s, 0: the desired position stays between commands
+
     // the velocity controller
     TUNE("vkp", main_loop.controller.velocity_controller.pid().kp_),
     TUNE("vki", main_loop.controller.velocity_controller.pid().ki_),

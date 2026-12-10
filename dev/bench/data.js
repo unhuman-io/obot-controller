@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796920071287,
+  "lastUpdate": 1796920266508,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -178879,6 +178879,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1029.690674,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "7d045f06f3d73054f921dde78d577f76cf4ba657",
+          "message": "power radio firmware: pins, UARTs, SPI and flash by registers, in C++ modules, not ST's HAL\n\nThe radio processors' own peripherals were driven through ST's HAL from\nport.c. They are now modules in the manner of power_main and motorlib's\ndevice modules: constant init structs, registers written directly (by ST's\nregister header, which is names and addresses only).\n\n- wba/gpio.cppm (power.wba_gpio): one table of every pin for a board\n  (GPIOInit), register values worked out at compile time, wake-up lines\n  (EXTI) in the same table. Two nets on one pin or two wake-up pins with one\n  number stop the build. A pin not named is analog.\n- wba/uart.cppm (power.wba_uart): LPUART1 and USART1, UARTInit as a template\n  argument; OneWire for the dock's contact.\n- wba/spi.cppm (power.wba_spi): SPI3 for the display.\n- wba/flash.cppm (power.wba_flash): erase a page, program 16 bytes. The\n  instruction cache is emptied after a write, as ST's storage code does:\n  it also holds data read from the flash.\n- common/queue.cppm (the byte queue, shared with power_main now) and\n  common/store.cppm (the flash record's bytes, testable on a PC).\n- The board classes are a pin table and the ports on it; a derived board\n  still only names its pin, and the table follows.\n- port.h / port.c keep what must go through ST's code: radio, timer server,\n  sleep, the ADC ST shares with the radio's temperature measurement, and\n  the bench card's console (ST's log port). No HAL call is left in our files;\n  three HAL sources and the SPI driver are no longer compiled.\n\ntest/test_boards.cpp starts every board class against stand-in registers on\na PC and compares each pin, the wake-up lines and the ports' settings with a\nsecond list written from the board designs.\n\nNothing of this has run on a processor.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F",
+          "timestamp": "2026-12-10T08:19:30-08:00",
+          "tree_id": "4b90849e2bfa142e1d103a09d2022afcb3d4bcee",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/7d045f06f3d73054f921dde78d577f76cf4ba657"
+        },
+        "date": 1796920265298,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles_llvm",
+            "value": 805,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles_llvm",
+            "value": 2742,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles_llvm",
+            "value": 2749.67,
+            "unit": "cycles",
+            "extra": "2754 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles_llvm",
+            "value": 806.245,
+            "unit": "cycles",
+            "extra": "808 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size_llvm",
+            "value": 170172,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size_llvm",
+            "value": 6924,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size_llvm",
+            "value": 172656,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size_llvm",
+            "value": 6520,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size_llvm",
+            "value": 87516,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used_llvm",
+            "value": 2551,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used_llvm",
+            "value": 6450,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used_llvm",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime_llvm",
+            "value": 34481440,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1149.512939,
             "unit": "Hz",
             "extra": "0 times"
           }

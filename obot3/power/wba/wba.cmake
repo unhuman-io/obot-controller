@@ -218,8 +218,12 @@ function(add_power_wba_target name platform source)
     target_link_options(${tgt} PRIVATE -fno-lto -T${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld
         $<$<CXX_COMPILER_ID:GNU>:-Wl,--no-warn-rwx-segments>
         "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${name}.map")
+    # The image for the flash. Without two sections that are only room in the RAM (the link layer's
+    # buffer, which ST's library puts in a section of its own, and the heap and stack): lld gives
+    # them contents and no place in the flash, and the image would reach from the flash to the RAM,
+    # 400 MB of nothing.
     add_custom_command(TARGET ${tgt} POST_BUILD
-        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${tgt}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+        COMMAND ${CMAKE_OBJCOPY} -O binary -R TAG_HostStack -R ._user_heap_stack $<TARGET_FILE:${tgt}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
 endfunction()
 
 # the boards as built, with the STM32WBA54

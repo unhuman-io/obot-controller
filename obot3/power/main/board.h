@@ -19,6 +19,7 @@ import device.can_init;
 import device.irq_init;
 import device.adc_init;
 import power.g5_uart;
+import power.queue;
 import power.g5_i2c;
 import power.ina228;
 

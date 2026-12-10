@@ -1,8 +1,14 @@
-// What the radio firmware of the power board and of the remote need from the
-// processor (STM32WBA54, or the STM32WBA5MMG module: the same pins do the same
-// things on both) and from the radio, as plain C functions. port.c implements them
-// on ST's HAL and on ST's Bluetooth LE link layer; the applications (../radio,
+// What the radio firmware of the power board and of the remote need from ST's
+// code, as plain C functions: the radio, time and sleep, the processor's one
+// ADC (which the radio measures its temperature with: ST's code shares it out)
+// and, on the bench card, ST's log port as a console. port.c implements them
+// on ST's Bluetooth LE link layer and utilities; the applications (../radio,
 // ../remote) are C++ and see nothing of either.
+//
+// Everything else of the processor is not here but in C++ modules that write
+// its registers, as the other obot3 firmware has them: pins and wake-up lines
+// (power.wba_gpio), the UARTs (power.wba_uart), the display's SPI
+// (power.wba_spi), the flash (power.wba_flash).
 //
 // The radio is used without connections. A node advertises a frame of up to
 // 26 bytes again and again (as "manufacturer data" of a non-connectable
@@ -19,7 +25,7 @@ extern "C" {
 
 // ---- implemented by the application -----------------------------------------
 void app_init(void);            // once, with the radio stack up
-void app_tick(void);            // every port_tick_period(), and after a pin with port_pin_wake() changed
+void app_tick(void);            // every port_tick_period(), and after an edge on a wake-up pin (power.wba_gpio)
 // a frame from the node port_radio_listen() was given, in the radio's task
 void app_radio_received(const uint8_t* frame, uint8_t length, int8_t rssi);
 
@@ -31,35 +37,9 @@ void port_tick_period(uint32_t ms);
 void port_allow_stop(bool allow);
 uint32_t port_random(void);
 
-// ---- pins: port 'A'.., pin 0..15 ------------------------------------------------------
-void port_pin_output(char port, int pin, bool open_drain, bool high);
-void port_pin_input(char port, int pin, int pull);      // pull: 0 none, 1 up, -1 down
-void port_pin_write(char port, int pin, bool high);
-bool port_pin_read(char port, int pin);
-// An input whose every change wakes the processor and runs app_tick(). One pin for each
-// pin number (PB13 and PC13 cannot both); numbers 1, 2, 6 and 13 have a handler here.
-void port_pin_wake(char port, int pin, int pull);
-
-// ---- the display's SPI (SPI3: PA0 clock, PB8 data, least significant bit first, 1 MHz) --
-void port_lcd_init(char cs_port, int cs_pin);           // chip select is active HIGH
-void port_lcd_send(const uint8_t* data, size_t length);
-
-// ---- analog: millivolts at PA1 (ADC4 channel 8), 3.0 V full scale ---------------------
+// ---- analog: millivolts at PA1 (ADC4 channel 8), 3.0 V full scale. The pin is analog
+// unless the board's table says otherwise. --------------------------------------------
 uint16_t port_adc_mv(void);
-
-// ---- the link to the main controller (power board only): LPUART1, PB5 out, PA10 in ----
-void port_link_init(void);
-void port_link_write(const uint8_t* data, size_t length);
-bool port_link_read(uint8_t* byte);
-
-// ---- the dock's data contact: one wire, both ways, 2400 baud (USART1 on PB12) ---------
-// Nothing here waits: what is written goes out a few bytes at each port_dock_poll(), which
-// the application calls from its tick (20 ms or faster while the dock is in use), and the
-// other end reads at the same rate without losing any.
-void port_dock_init(void);
-void port_dock_write(const uint8_t* data, size_t length);   // up to 64 bytes waiting; its own echo is thrown away
-void port_dock_poll(void);
-bool port_dock_read(uint8_t* byte);
 
 // ---- a console, in place of the dock's wire: USART1 both ways, PB12 out, PA8 in, 115200 baud --
 // For a board that has those two pins at a serial port (ST's B-WBA5M-WPAN, through the debug
@@ -77,11 +57,6 @@ void port_radio_send(const uint8_t* frame, uint8_t length, uint16_t interval_ms)
 // Listen for frames of `peer` for window_ms out of every interval_ms (equal: all the time).
 // window_ms 0 or peer NULL: stop listening.
 void port_radio_listen(const uint8_t peer[6], uint16_t interval_ms, uint16_t window_ms);
-
-// ---- what survives power off: one small record in the last page of the flash ------------
-// (written with the radio stopped by the caller: the flash and the radio do not share time well)
-bool port_store_read(uint8_t* data, size_t length);
-bool port_store_write(const uint8_t* data, size_t length);
 
 #ifdef __cplusplus
 }

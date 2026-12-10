@@ -15,8 +15,15 @@
 # Nothing of ST's is copied into this repository. Their example BLE_BeaconHCI (the Bluetooth LE
 # link layer used through HCI commands, no host stack) is compiled from the package as it is,
 # all but the four files that are its beacons; ours take their place (port.c, the applications).
-# Three of its headers are extended, not replaced: overlay/ is first on the include path and
-# each file there includes ST's with #include_next. The example is for ST's Nucleo board with
+# Two of its headers are extended, not replaced: overlay/ is first on the include path and
+# each file there includes ST's with #include_next.
+#
+# ST's HAL is in the build because ST's example and its Bluetooth code are written on it (clocks,
+# RTC, the log's UART). Our own code does not call it: pins, wake-up lines, UARTs, the display's
+# SPI and the flash are the power.wba_* modules (gpio.cppm, uart.cppm, spi.cppm, flash.cppm),
+# which write the registers by ST's register header, as the other obot3 firmware does with its
+# device modules. So three HAL files the example's project lists are not compiled here: nothing
+# uses them (EXTI, flash). The example is for ST's Nucleo board with
 # the STM32WBA55; what is different for our two processors:
 #
 #   STM32WBA54     ST's header for it; no switching regulator (wba54.h). The start-up file is
@@ -34,7 +41,6 @@ get_filename_component(POWER_DIR ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)   # no "
 
 set(POWER_WBA_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/port.c
-    ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_spi.c
     ${WBA_APP}/STM32CubeIDE/Application/User/Core/syscalls.c
     ${WBA_APP}/STM32CubeIDE/Application/User/Core/sysmem.c
     ${WBA_APP}/Core/Src/app_entry.c
@@ -63,9 +69,6 @@ set(POWER_WBA_SOURCES
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_cryp_ex.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_dma.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_dma_ex.c
-    ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_exti.c
-    ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_flash.c
-    ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_flash_ex.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_gpio.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_pwr.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_pwr_ex.c
@@ -123,7 +126,7 @@ set(POWER_WBA_SOURCES
     ${WBA}/Utilities/tim_serv/stm32_timer.c
     ${WBA}/Utilities/trace/adv_trace/stm32_adv_trace.c)
 set(POWER_WBA_INCLUDES
-    ${CMAKE_CURRENT_LIST_DIR}/overlay       # first: app_conf.h, ble_conf.h and the HAL's conf, each on top of ST's
+    ${CMAKE_CURRENT_LIST_DIR}/overlay       # first: app_conf.h and ble_conf.h, each on top of ST's
     ${CMAKE_CURRENT_LIST_DIR}
     ${WBA_APP}/Core/Inc
     ${WBA_APP}/STM32_WPAN/App
@@ -161,8 +164,8 @@ set(POWER_WBA_INCLUDES
     ${WBA}/Utilities/tim_serv
     ${WBA}/Utilities/trace/adv_trace)
 
-# power_wba_platform(<library> <STM32WBA54xx | STM32WBA5Mxx> [definitions...]): ST's code and port.c for one
-# processor. POWER_WBA_CONSOLE among the definitions: with ST's log on USART1, for port.h's console.
+# power_wba_platform(<library> <STM32WBA54xx | STM32WBA5Mxx> [definitions...]): ST's code and port.c (what
+# has to go through it: radio, timers, sleep, the shared ADC, the log) for one processor. POWER_WBA_CONSOLE among the definitions: with ST's log on USART1, for port.h's console.
 function(power_wba_platform name device)
     if(device STREQUAL STM32WBA54xx)
         set(startup ${WBA_APP}/STM32CubeIDE/Application/User/Startup/startup_stm32wba55cgux.s)
@@ -212,7 +215,9 @@ function(add_power_wba_target name platform source)
         ${WBA_WPAN}/ble/stack/lib/stm32wba_ble_stack_llo.a -Wl,--end-group)
     target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${POWER_DIR} FILES
         ${POWER_DIR}/common/frame.cppm ${POWER_DIR}/common/font.cppm ${POWER_DIR}/common/screen.cppm ${POWER_DIR}/common/aes.cppm
-        ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm ${POWER_DIR}/common/console.cppm)
+        ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm ${POWER_DIR}/common/console.cppm
+        ${POWER_DIR}/common/queue.cppm ${POWER_DIR}/common/store.cppm
+        ${POWER_DIR}/wba/gpio.cppm ${POWER_DIR}/wba/uart.cppm ${POWER_DIR}/wba/spi.cppm ${POWER_DIR}/wba/flash.cppm)
     target_compile_options(${tgt} PRIVATE -fno-use-cxa-atexit -fno-threadsafe-statics -fno-exceptions -fno-rtti -fno-unwind-tables)
     set_target_properties(${tgt} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_options(${tgt} PRIVATE -fno-lto -T${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld

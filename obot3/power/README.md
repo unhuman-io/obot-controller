@@ -67,14 +67,40 @@ time while it is off; the remote all the time until it hears the robot and then 
 
     common/     no hardware: frame (display bytes), font, screen, aes (AES-128, CMAC), messages,
                 logic (the three state machines, buttons, lights), dock (pairing), ina228,
-    test/       run.sh: builds common/ for the host and runs test_power.cpp (g++ 14 or newer)
+                console (the bench card's commands and its text), queue, store (the record
+                in the flash)
+    test/       run.sh: builds common/ for the host and runs test_power.cpp, then starts the
+                radio programs' boards against stand-in registers (test_boards.cpp, fake/);
+                g++ 14 or newer
     main/       power_main: bare metal, in the style of the other obot3 firmware (constexpr init
                 structs, device modules of motorlib, coroutine tasks); a UART and an I2C module
-                console (the bench card's commands and its text)
-    wba/        port.h and port.c: pins, display SPI, ADC, UARTs, radio, flash record for the two
-                radio programs; wba.cmake; overlay/: three of ST's configuration headers, extended
+    wba/        the radio processors. gpio, uart, spi, flash (.cppm): their pins, wake-up
+                lines, UARTs, SPI and flash by the registers, in the same style. display.h,
+                store.h: the display and the record on top of those. port.h and port.c: what
+                goes through ST's code (radio, time, sleep, the shared ADC, the bench console).
+                wba.cmake; overlay/: two of ST's configuration headers, extended
     radio/      power_radio: board.h (its boards), radio_app.cpp
     remote/     power_remote: board.h (its boards), remote_app.cpp
+
+### ST's code and ours on the radio processors
+
+ST's Bluetooth LE link layer comes as a library with an example around it, and both are written
+on ST's HAL: the clocks, the RTC and timer server, the low power manager. That part is compiled
+from ST's package as it is and stays theirs. Everything of the processor that is ours to drive
+is written the way `power_main` and the motor firmware are, without the HAL:
+
+| What | Where | How |
+|---|---|---|
+| pins, wake-up lines (EXTI) | `wba/gpio.cppm` | one constant table for a board (`GPIOInit`); the register values are worked out by the compiler; two nets on one pin, or two wake-up pins with one number, stop the build |
+| LPUART1, USART1 (also one wire) | `wba/uart.cppm` | `UARTInit` as a template argument, as `main/uart.cppm` |
+| SPI3 to the display | `wba/spi.cppm` | `SPIInit` |
+| flash: erase a page, program 16 bytes | `wba/flash.cppm` | as motorlib's `device.flash` |
+
+They use ST's register header (`stm32wbaxx.h`: names and addresses, no code), which the build
+has anyway. Still through ST's code, in `wba/port.c`, because that code owns the thing: the radio
+(HCI commands), the timer server and sequencer, the low power manager, the ADC (the radio
+measures its temperature with it, and ST's ADC controller shares it out), and on the bench card
+the console, which is ST's log port. None of our files calls a HAL function.
 
 ## Boards
 
@@ -151,6 +177,11 @@ allows their use on ST's processors. See `wba/wba.cmake` for exactly what is tak
 
     obot3/power/test/run.sh                             # the tests; a second argument: a directory for pictures of the screens
 
+The tests are two programs. `test_power.cpp` is the logic, the messages, the screens. `test_boards.cpp`
+starts each board class of the radio programs with variables in place of the processor's
+registers and compares every pin, the wake-up lines and the ports' settings with a second list
+written from obot-cad's design files.
+
 ## On the CAN bus
 
 `power_main` is an obot node at address 0x70: it answers the enum request (`obot3_power`) and
@@ -163,7 +194,13 @@ Assumed, to be checked on the first board:
 
 - **Radio processor pins**: alternate functions are those ST's own examples use on the same pins
   (SPI3 on PA0 / PB8: AF6, LPUART1 on PB5 / PA10: AF8, USART1 on PB12: AF7, PA1 = ADC channel 8);
-  obot-cad checks the functions themselves against ST's pin data for both processors.
+  obot-cad checks the functions themselves against ST's pin data for both processors. A pin a
+  board's table does not name is made analog, the debugger's two included (but on the bench card).
+- **Radio processor, by its registers**: the SPI (ST's newer kind: a transfer is counted and
+  started), the flash (16 bytes at a time, four words without an interrupt between them), the
+  wake-up lines and the UARTs are written from ST's register header and reference manual, with
+  ST's driver as the example to follow. The test on the PC checks what is written to the
+  registers, not that the processor does with it what is meant.
 - **ST's example is for the Nucleo board with the STM32WBA55.** For the module: the start-up
   file, linker script, device name and power table of ST's project for its module card. For
   the STM32WBA54: ST's header for it, the example's start-up file (the interrupts are the same),

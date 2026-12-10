@@ -8,8 +8,9 @@
 // names it (POWER_REMOTE_BOARD). This file is the messages between the two;
 // the processor and the radio are behind ../wba/port.h.
 #include <cstring>
-#include "board.h"
 #include "port.h"
+#include "board.h"
+#include "../wba/store.h"
 import power.aes;
 import power.messages;
 import power.logic;
@@ -47,7 +48,7 @@ void pairing_changed() {
     port_radio_listen(nullptr, 0, 0);
     listening = -1;
     sending = false;
-    port_store_write(record, sizeof record);
+    store_write(record, sizeof record);
     if (pairing.valid) key.set_key(pairing.key);
     heard = false;
 }
@@ -73,7 +74,7 @@ extern "C" void app_init(void) {
 
     uint8_t record[pairing_record_size];
     port_radio_address(own_address);
-    if (port_store_read(record, sizeof record)) pairing = unpack_pairing(record);
+    if (store_read(record, sizeof record)) pairing = unpack_pairing(record);
     if (pairing.valid) key.set_key(pairing.key);
     port_tick_period(20);
 }

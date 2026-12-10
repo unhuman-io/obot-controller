@@ -10,8 +10,9 @@
 // (POWER_RADIO_BOARD). This file is the messages between the two; the
 // processor and the radio are behind ../wba/port.h.
 #include <cstring>
-#include "board.h"
 #include "port.h"
+#include "board.h"
+#include "../wba/store.h"
 import power.aes;
 import power.messages;
 import power.logic;
@@ -65,7 +66,7 @@ void pairing_changed() {
     port_radio_send(nullptr, 0, 0);
     port_radio_listen(nullptr, 0, 0);
     listening = -1;
-    port_store_write(record, sizeof record);
+    store_write(record, sizeof record);
     if (pairing.valid) key.set_key(pairing.key);
     heard = false;
     new_session();
@@ -73,8 +74,8 @@ void pairing_changed() {
 
 void dock_poll(uint32_t now) {
     uint8_t byte;
-    port_dock_poll();
-    while (port_dock_read(&byte)) {
+    board.dock_wire.poll();
+    while (board.dock_wire.read(byte)) {
         if (!from_dock.put(byte)) continue;
         uint8_t random[16], reply[link_frame_max];
         for (int k = 0; k < 4; k++) {
@@ -89,11 +90,15 @@ void dock_poll(uint32_t now) {
             dock_ms = now;
         }
         if (changed) pairing_changed();
-        if (length != 0) port_dock_write(reply, length);
+        if (length != 0) board.dock_wire.write(reply, length);
     }
     if (dock_seen && now - dock_ms > 3000) dock_seen = dock_wants_charge = false;
 }
 }  // namespace
+
+// the link's interrupt: the main controller's bytes, taken as they come
+static_assert(POWER_RADIO_BOARD::link.port == UARTPort::LPUART_1);
+extern "C" void LPUART1_IRQHandler(void) { board.link_interrupt(); }
 
 extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t) {
     RemoteStatus status;
@@ -108,7 +113,7 @@ extern "C" void app_init(void) {
 
     uint8_t record[pairing_record_size];
     port_radio_address(own_address);
-    if (port_store_read(record, sizeof record)) pairing = unpack_pairing(record);
+    if (store_read(record, sizeof record)) pairing = unpack_pairing(record);
     if (pairing.valid) key.set_key(pairing.key);
     new_session();
     port_tick_period(20);
@@ -117,7 +122,7 @@ extern "C" void app_init(void) {
 extern "C" void app_tick(void) {
     const uint32_t now = port_ms();
     uint8_t byte;
-    while (port_link_read(&byte)) {
+    while (board.link_read(byte)) {
         if (from_main.put(byte) && from_main.kind() == link_kind_main && from_main.length() == main_report_size) {
             main_report = unpack_main_report(from_main.payload());
             main_ms = now;
@@ -158,7 +163,7 @@ extern "C" void app_tick(void) {
     const bool on = out.converters_on;
     if (on && now - reported_ms >= 50) {        // to the main controller, 20 a second
         uint8_t frame[link_frame_max];
-        port_link_write(frame, make_link_frame(out.report, frame));
+        board.link_write(frame, make_link_frame(out.report, frame));
         reported_ms = now;
     }
     // On the air: our status every 100 ms while the robot is on and every second

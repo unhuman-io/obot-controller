@@ -15,6 +15,8 @@ import power.screen;
 import power.ina228;
 import power.dock;
 import power.console;
+import power.queue;
+import power.store;
 
 static int failures = 0;
 #define CHECK(condition) \
@@ -742,6 +744,44 @@ static void test_console() {
     CHECK(console_help.size() < 1000);
 }
 
+static void test_store() {
+    // bytes between an interrupt and the background: in order, and what does not fit is dropped
+    ByteQueue<4> queue;
+    uint8_t byte = 0;
+    CHECK(queue.empty() && !queue.get(byte));
+    for (uint8_t k = 1; k <= 4; k++) CHECK(queue.put(k));
+    CHECK(!queue.put(5));
+    CHECK(queue.get(byte) && byte == 1 && queue.put(5));
+    for (uint8_t k = 2; k <= 5; k++) CHECK(queue.get(byte) && byte == k);
+    CHECK(queue.empty());
+    queue.head = 0xFFFFFFFE;                        // the counters wrap
+    queue.tail = 0xFFFFFFFE;
+    for (uint8_t k = 1; k <= 4; k++) CHECK(queue.put(k));
+    for (uint8_t k = 1; k <= 4; k++) CHECK(queue.get(byte) && byte == k);
+
+    // the record in the flash: whole words of 16 bytes, and nothing but just this record is taken back
+    uint8_t data[pairing_record_size], back[pairing_record_size], record[store_record_max];
+    for (std::size_t k = 0; k < sizeof data; k++) data[k] = static_cast<uint8_t>(0x30 + k);
+    std::memset(record, 0, sizeof record);
+    CHECK(store_pack(data, sizeof data, record) == 32);
+    CHECK(std::memcmp(record, "OBP1\x18\x00", 6) == 0 && std::memcmp(record + 8, data, sizeof data) == 0);
+    CHECK(record[6] == (crc16(data, sizeof data) & 0xFF) && record[7] == crc16(data, sizeof data) >> 8);
+    CHECK(store_unpack(record, back, sizeof back) && std::memcmp(back, data, sizeof data) == 0);
+    CHECK(!store_unpack(record, back, sizeof back - 1));        // a record of another length
+    record[8 + 5] ^= 1;
+    CHECK(!store_unpack(record, back, sizeof back));
+    record[8 + 5] ^= 1;
+    record[0] = 'X';
+    CHECK(!store_unpack(record, back, sizeof back));
+    std::memset(record, 0xFF, sizeof record);                   // flash that was never written
+    CHECK(!store_unpack(record, back, sizeof back));
+    CHECK(store_pack(data, 8, record) == 16 && store_pack(data, 9, record) == 32 && record[17] == 0xFF && record[31] == 0xFF);
+    uint8_t much[store_data_max + 1] = {};
+    static uint8_t room[store_record_max + 16];
+    CHECK(store_pack(much, store_data_max, room) == store_record_max && store_pack(much, store_data_max + 1, room) == 0);
+    CHECK(!store_unpack(room, much, store_data_max + 1));
+}
+
 int main(int argc, char** argv) {
     test_aes();
     test_display();
@@ -752,6 +792,7 @@ int main(int argc, char** argv) {
     test_dock();
     test_lights();
     test_console();
+    test_store();
     test_screens(argc > 1 ? argv[1] : nullptr);
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

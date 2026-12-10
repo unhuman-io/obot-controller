@@ -1,11 +1,18 @@
 // port.h on an STM32WBA54 or an STM32WBA5MMG module (wba.cmake builds it for
-// each), on top of ST's HAL and of ST's example BLE_BeaconHCI from
-// STM32CubeWBA, whose files are compiled as they are (see ../README.md): its start-up brings up clocks, RTC, timer server, sequencer,
-// low power manager and the Bluetooth LE link layer, and at the end of that
-// calls IBeacon_Process(), which is here and starts our application.
+// each), on top of ST's example BLE_BeaconHCI from STM32CubeWBA, whose files
+// are compiled as they are (see ../README.md): its start-up brings up clocks,
+// RTC, timer server, sequencer, low power manager and the Bluetooth LE link
+// layer, and at the end of that calls IBeacon_Process(), which is here and
+// starts our application.
+//
+// Nothing here calls ST's HAL. What is ours of the processor (pins, UARTs,
+// SPI, flash) is in the power.wba_* modules, by its registers; this file is
+// what has to go through ST's code because that code owns it: the radio, the
+// timer server and the sequencer, the low power manager, the ADC it shares
+// with the radio's temperature measurement, and its log port.
 #include <string.h>
 
-#include "main.h"
+#include "stm32wbaxx.h"
 #include "app_conf.h"
 #include "app_ble.h"
 #include "ble_core.h"
@@ -32,9 +39,6 @@ static void tick_timer_callback(void* argument) {
 }
 
 tBleStatus IBeacon_Process(void) {
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    __HAL_RCC_GPIOC_CLK_ENABLE();
     SVCCTL_RegisterHandler(radio_event);
     UTIL_SEQ_RegTask(TASK_TICK, UTIL_SEQ_RFU, tick_task);
     UTIL_TIMER_Create(&tick_timer, 1000, UTIL_TIMER_PERIODIC, tick_timer_callback, NULL);
@@ -68,117 +72,30 @@ uint32_t port_random(void) {
 void __attribute__((weak)) _init(void) {}
 void __attribute__((weak)) _fini(void) {}
 
-// ---- pins -------------------------------------------------------------------------
-static GPIO_TypeDef* gpio(char port) {
-    return port == 'A' ? GPIOA : port == 'B' ? GPIOB
-                                             : GPIOC;
-}
-
-void port_pin_output(char port, int pin, bool open_drain, bool high) {
-    GPIO_InitTypeDef init = {0};
-    HAL_GPIO_WritePin(gpio(port), (uint16_t)(1U << pin), high ? GPIO_PIN_SET : GPIO_PIN_RESET);   // the level first
-    init.Pin = 1U << pin;
-    init.Mode = open_drain ? GPIO_MODE_OUTPUT_OD : GPIO_MODE_OUTPUT_PP;
-    init.Pull = GPIO_NOPULL;
-    init.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(gpio(port), &init);
-}
-
-static uint32_t pull_of(int pull) {
-    return pull > 0 ? GPIO_PULLUP : pull < 0 ? GPIO_PULLDOWN
-                                             : GPIO_NOPULL;
-}
-
-void port_pin_input(char port, int pin, int pull) {
-    GPIO_InitTypeDef init = {0};
-    init.Pin = 1U << pin;
-    init.Mode = GPIO_MODE_INPUT;
-    init.Pull = pull_of(pull);
-    HAL_GPIO_Init(gpio(port), &init);
-}
-
-void port_pin_write(char port, int pin, bool high) {
-    HAL_GPIO_WritePin(gpio(port), (uint16_t)(1U << pin), high ? GPIO_PIN_SET : GPIO_PIN_RESET);
-}
-
-bool port_pin_read(char port, int pin) {
-    return HAL_GPIO_ReadPin(gpio(port), (uint16_t)(1U << pin)) == GPIO_PIN_SET;
-}
-
-void port_pin_wake(char port, int pin, int pull) {
-    static const IRQn_Type line[16] = {EXTI0_IRQn, EXTI1_IRQn, EXTI2_IRQn, EXTI3_IRQn, EXTI4_IRQn, EXTI5_IRQn, EXTI6_IRQn, EXTI7_IRQn,
-                                       EXTI8_IRQn, EXTI9_IRQn, EXTI10_IRQn, EXTI11_IRQn, EXTI12_IRQn, EXTI13_IRQn, EXTI14_IRQn, EXTI15_IRQn};
-    GPIO_InitTypeDef init = {0};
-    init.Pin = 1U << pin;
-    init.Mode = GPIO_MODE_IT_RISING_FALLING;
-    init.Pull = pull_of(pull);
-    HAL_GPIO_Init(gpio(port), &init);
-    HAL_NVIC_SetPriority(line[pin], 14, 0);
-    HAL_NVIC_EnableIRQ(line[pin]);
-}
-
-void EXTI1_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_1); }
-void EXTI2_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_2); }
-void EXTI6_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_6); }
-void EXTI13_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_13); }
-void HAL_GPIO_EXTI_Rising_Callback(uint16_t pin) {
-    (void)pin;
+// ---- the wake-up lines ---------------------------------------------------------------
+// An edge on a pin the board's table made a wake-up line (power.wba_gpio):
+// the processor is awake by it, and the application's tick runs at once.
+static void wake_line(uint32_t line) {
+    EXTI->RPR1 = 1U << line;
+    EXTI->FPR1 = 1U << line;
     UTIL_SEQ_SetTask(TASK_TICK, CFG_SEQ_PRIO_0);
 }
-void HAL_GPIO_EXTI_Falling_Callback(uint16_t pin) {
-    (void)pin;
-    UTIL_SEQ_SetTask(TASK_TICK, CFG_SEQ_PRIO_0);
-}
-
-// ---- the display ----------------------------------------------------------------------
-static SPI_HandleTypeDef lcd_spi;
-static char lcd_cs_port;
-static int lcd_cs_pin;
-
-void HAL_SPI_MspInit(SPI_HandleTypeDef* spi) {
-    GPIO_InitTypeDef init = {0};
-    if (spi->Instance != SPI3) return;
-    __HAL_RCC_SPI3_CLK_ENABLE();
-    init.Mode = GPIO_MODE_AF_PP;
-    init.Pull = GPIO_NOPULL;
-    init.Speed = GPIO_SPEED_FREQ_LOW;
-    init.Alternate = GPIO_AF6_SPI3;
-    init.Pin = GPIO_PIN_0;              // PA0 SPI3_SCK
-    HAL_GPIO_Init(GPIOA, &init);
-    init.Pin = GPIO_PIN_8;              // PB8 SPI3_MOSI
-    HAL_GPIO_Init(GPIOB, &init);
-}
-
-void port_lcd_init(char cs_port, int cs_pin) {
-    lcd_cs_port = cs_port;
-    lcd_cs_pin = cs_pin;
-    port_pin_output(cs_port, cs_pin, false, false);
-    lcd_spi.Instance = SPI3;
-    lcd_spi.Init.Mode = SPI_MODE_MASTER;
-    lcd_spi.Init.Direction = SPI_DIRECTION_2LINES_TXONLY;
-    lcd_spi.Init.DataSize = SPI_DATASIZE_8BIT;
-    lcd_spi.Init.CLKPolarity = SPI_POLARITY_LOW;        // idle low, data taken on the rising edge
-    lcd_spi.Init.CLKPhase = SPI_PHASE_1EDGE;
-    lcd_spi.Init.NSS = SPI_NSS_SOFT;
-    lcd_spi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;     // 1 MHz from 32 MHz (0.5 when the radio has the clock at 16)
-    lcd_spi.Init.FirstBit = SPI_FIRSTBIT_LSB;
-    lcd_spi.Init.TIMode = SPI_TIMODE_DISABLE;
-    lcd_spi.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-    lcd_spi.Init.MasterKeepIOState = SPI_MASTER_KEEP_IO_STATE_ENABLE;     // the clock stays low between transfers
-    HAL_SPI_Init(&lcd_spi);
-}
-
-static void short_wait(void) {
-    for (volatile int k = 0; k < 100; k++) {}     // more than 6 us at 32 MHz
-}
-
-void port_lcd_send(const uint8_t* data, size_t length) {
-    port_pin_write(lcd_cs_port, lcd_cs_pin, true);
-    short_wait();
-    HAL_SPI_Transmit(&lcd_spi, (uint8_t*)data, (uint16_t)length, 100);
-    short_wait();
-    port_pin_write(lcd_cs_port, lcd_cs_pin, false);
-}
+void EXTI0_IRQHandler(void) { wake_line(0); }
+void EXTI1_IRQHandler(void) { wake_line(1); }
+void EXTI2_IRQHandler(void) { wake_line(2); }
+void EXTI3_IRQHandler(void) { wake_line(3); }
+void EXTI4_IRQHandler(void) { wake_line(4); }
+void EXTI5_IRQHandler(void) { wake_line(5); }
+void EXTI6_IRQHandler(void) { wake_line(6); }
+void EXTI7_IRQHandler(void) { wake_line(7); }
+void EXTI8_IRQHandler(void) { wake_line(8); }
+void EXTI9_IRQHandler(void) { wake_line(9); }
+void EXTI10_IRQHandler(void) { wake_line(10); }
+void EXTI11_IRQHandler(void) { wake_line(11); }
+void EXTI12_IRQHandler(void) { wake_line(12); }
+void EXTI13_IRQHandler(void) { wake_line(13); }
+void EXTI14_IRQHandler(void) { wake_line(14); }
+void EXTI15_IRQHandler(void) { wake_line(15); }
 
 // ---- analog -----------------------------------------------------------------------------
 // The ADC is shared with the radio's temperature measurement through ST's
@@ -208,110 +125,6 @@ uint16_t port_adc_mv(void) {
     if (ADCCTRL_RequestValues(&adc_request, &raw) != ADCCTRL_OK) raw = 0;
     ADCCTRL_RequestIpState(&adc_request, ADC_OFF);
     return (uint16_t)((uint32_t)(raw < 0 ? 0 : raw) * 3000U / 4095U);
-}
-
-// ---- the two UARTs, by their registers (ST's start-up owns the HAL's USART1 for its log) --
-// Both run from the 16 MHz internal oscillator: the system clock changes
-// between 16 and 32 MHz as the radio needs it.
-#define UART_ERRORS (USART_ISR_PE | USART_ISR_FE | USART_ISR_NE | USART_ISR_ORE)
-
-static volatile uint8_t link_queue[64];
-static volatile uint32_t link_head, link_tail;
-
-void port_link_init(void) {
-    GPIO_InitTypeDef init = {0};
-    RCC->CR |= RCC_CR_HSION;
-    __HAL_RCC_LPUART1_CONFIG(RCC_LPUART1CLKSOURCE_HSI);
-    __HAL_RCC_LPUART1_CLK_ENABLE();
-    init.Mode = GPIO_MODE_AF_PP;
-    init.Pull = GPIO_NOPULL;
-    init.Speed = GPIO_SPEED_FREQ_LOW;
-    init.Alternate = GPIO_AF8_LPUART1;
-    init.Pin = GPIO_PIN_5;              // PB5 LPUART1_TX
-    HAL_GPIO_Init(GPIOB, &init);
-    init.Pin = GPIO_PIN_10;             // PA10 LPUART1_RX (pulled down on the board while the main controller is off)
-    HAL_GPIO_Init(GPIOA, &init);
-    LPUART1->CR1 = 0;
-    LPUART1->BRR = (uint32_t)((256ULL * 16000000ULL + 115200U / 2U) / 115200U);
-    LPUART1->CR1 = USART_CR1_FIFOEN | USART_CR1_RXNEIE_RXFNEIE | USART_CR1_TE | USART_CR1_RE;
-    LPUART1->CR1 |= USART_CR1_UE;
-    HAL_NVIC_SetPriority(LPUART1_IRQn, 13, 0);
-    HAL_NVIC_EnableIRQ(LPUART1_IRQn);
-}
-
-void LPUART1_IRQHandler(void) {
-    uint32_t status = LPUART1->ISR;
-    if (status & UART_ERRORS) LPUART1->ICR = status & UART_ERRORS;
-    while (LPUART1->ISR & USART_ISR_RXNE_RXFNE) {
-        const uint8_t byte = (uint8_t)LPUART1->RDR;
-        if (link_head - link_tail < sizeof link_queue) {
-            link_queue[link_head % sizeof link_queue] = byte;
-            link_head++;
-        }
-    }
-}
-
-bool port_link_read(uint8_t* byte) {
-    if (link_tail == link_head) return false;
-    *byte = link_queue[link_tail % sizeof link_queue];
-    link_tail++;
-    return true;
-}
-
-void port_link_write(const uint8_t* data, size_t length) {
-    for (size_t k = 0; k < length; k++) {
-        for (uint32_t tries = 0; !(LPUART1->ISR & USART_ISR_TXE_TXFNF) && tries < 100000U; tries++) {}
-        LPUART1->TDR = data[k];
-    }
-}
-
-static uint8_t dock_queue[64];
-static uint32_t dock_head, dock_tail, dock_echo;
-
-void port_dock_init(void) {
-    GPIO_InitTypeDef init = {0};
-    RCC->CR |= RCC_CR_HSION;
-    __HAL_RCC_USART1_CONFIG(RCC_USART1CLKSOURCE_HSI);
-    __HAL_RCC_USART1_CLK_ENABLE();
-    init.Mode = GPIO_MODE_AF_OD;        // one wire for both directions: only ever pulled low
-    init.Pull = GPIO_PULLUP;
-    init.Speed = GPIO_SPEED_FREQ_LOW;
-    init.Alternate = GPIO_AF7_USART1;
-    init.Pin = GPIO_PIN_12;             // PB12 USART1_TX
-    HAL_GPIO_Init(GPIOB, &init);
-    USART1->CR1 = 0;
-    USART1->BRR = 16000000U / 2400U;
-    USART1->CR3 = USART_CR3_HDSEL;      // the receiver listens on the same pin
-    USART1->CR1 = USART_CR1_FIFOEN | USART_CR1_TE | USART_CR1_RE;
-    USART1->CR1 |= USART_CR1_UE;
-}
-
-void port_dock_write(const uint8_t* data, size_t length) {
-    for (size_t k = 0; k < length && dock_head - dock_tail < sizeof dock_queue; k++) {
-        dock_queue[dock_head % sizeof dock_queue] = data[k];
-        dock_head++;
-    }
-}
-
-// Two bytes a call: at 2400 baud a byte takes 4 ms, so with a call every 20 ms
-// or faster neither this end's fifo (8 bytes) nor the other's ever fills.
-void port_dock_poll(void) {
-    for (int k = 0; k < 2 && dock_tail != dock_head && (USART1->ISR & USART_ISR_TXE_TXFNF); k++) {
-        USART1->TDR = dock_queue[dock_tail % sizeof dock_queue];
-        dock_tail++;
-        dock_echo++;
-    }
-}
-
-bool port_dock_read(uint8_t* byte) {
-    for (;;) {
-        const uint32_t status = USART1->ISR;
-        if (status & UART_ERRORS) USART1->ICR = status & UART_ERRORS;
-        if (!(status & USART_ISR_RXNE_RXFNE)) return false;
-        *byte = (uint8_t)USART1->RDR;
-        if (dock_echo == 0) return true;
-        dock_echo--;                    // what we sent ourselves
-    }
 }
 
 // ---- the console: ST's log, which has USART1 on PB12 / PA8 at 115200 baud ------------------
@@ -424,58 +237,4 @@ static SVCCTL_EvtAckStatus_t radio_event(void* packet) {
         report = data + length + 1;
     }
     return SVCCTL_EvtAckFlowEnable;
-}
-
-// ---- the record in the flash ---------------------------------------------------------------
-#define STORE_PAGE    (FLASH_PAGE_NB - 1U)
-#define STORE_ADDRESS (FLASH_BASE + STORE_PAGE * FLASH_PAGE_SIZE)
-#define STORE_MAGIC   0x3150424FU     // "OBP1"
-#define STORE_MAX     96U
-
-static uint16_t store_check(const uint8_t* data, size_t length) {
-    uint16_t crc = 0xFFFF;
-    for (size_t k = 0; k < length; k++) {
-        crc ^= (uint16_t)(data[k] << 8);
-        for (int bit = 0; bit < 8; bit++) crc = (uint16_t)((crc & 0x8000U) ? (crc << 1) ^ 0x1021U : crc << 1);
-    }
-    return crc;
-}
-
-// magic (4), length (2), check (2), data
-bool port_store_read(uint8_t* data, size_t length) {
-    const uint8_t* stored = (const uint8_t*)STORE_ADDRESS;
-    uint32_t magic;
-    uint16_t said_length, said_check;
-    memcpy(&magic, stored, 4);
-    memcpy(&said_length, stored + 4, 2);
-    memcpy(&said_check, stored + 6, 2);
-    if (magic != STORE_MAGIC || said_length != length || length > STORE_MAX) return false;
-    if (store_check(stored + 8, length) != said_check) return false;
-    memcpy(data, stored + 8, length);
-    return true;
-}
-
-bool port_store_write(const uint8_t* data, size_t length) {
-    static uint32_t record[(8U + STORE_MAX + 15U) / 16U * 4U];     // whole words of 128 bits, as the flash is written
-    FLASH_EraseInitTypeDef erase = {0};
-    uint32_t page_error = 0;
-    const uint32_t magic = STORE_MAGIC;
-    const uint16_t said_length = (uint16_t)length, check = store_check(data, length);
-    bool ok;
-    if (length > STORE_MAX) return false;
-    memset(record, 0xFF, sizeof record);
-    memcpy((uint8_t*)record, &magic, 4);
-    memcpy((uint8_t*)record + 4, &said_length, 2);
-    memcpy((uint8_t*)record + 6, &check, 2);
-    memcpy((uint8_t*)record + 8, data, length);
-    HAL_FLASH_Unlock();
-    erase.TypeErase = FLASH_TYPEERASE_PAGES;
-    erase.Page = STORE_PAGE;
-    erase.NbPages = 1;
-    ok = HAL_FLASHEx_Erase(&erase, &page_error) == HAL_OK;
-    for (uint32_t k = 0; ok && k < (8U + length + 15U) / 16U; k++) {
-        ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD, STORE_ADDRESS + 16U * k, (uint32_t)&record[4U * k]) == HAL_OK;
-    }
-    HAL_FLASH_Lock();
-    return ok;
 }

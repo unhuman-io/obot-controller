@@ -7,8 +7,11 @@
 //   RemoteEvb      ST's B-WBA5M-WPAN, a card with the module, one button and one light: the program
 //                  on the bench, with a console in place of everything the card does not have
 //
-// The build chooses: POWER_REMOTE_BOARD (../wba/wba.cmake). The application
-// (remote_app.cpp) is the same for all and knows a board by these functions:
+// The build chooses: POWER_REMOTE_BOARD (../wba/wba.cmake). A board is its
+// nets by pin, one table of what every pin is (worked out when the firmware
+// is compiled, as the other obot3 boards have theirs), and the ports on
+// them. The application (remote_app.cpp) is the same for all and knows a
+// board by these functions:
 //
 //   start()                    pins, display, dock: once
 //   read(in)                   buttons, dock, cell into the logic's inputs
@@ -20,18 +23,21 @@
 //   tick_ms(in, out)           how often to run
 //
 // Functions of the base take "this auto& self": the pins they use are those
-// of the class the build chose, so RemoteModule only has to name its pin.
+// of the class the build chose, so RemoteModule only has to name its pin, and
+// the table follows.
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include "../wba/display.h"
-#include "../wba/pin.h"
+#include <type_traits>
 #include "port.h"
+#include "../wba/display.h"
 import power.messages;
 import power.logic;
 import power.dock;
 import power.screen;
 import power.console;
+import power.wba_gpio;
+import power.wba_uart;
 
 // What the application shows its board every tick, after the logic has run
 struct RemoteState {
@@ -48,10 +54,33 @@ struct RemoteState {
     uint32_t sent;                  // heartbeats made, this session
 };
 
+// Every pin of the remote that is `Board`
+template <typename Board>
+consteval GPIOInit remote_pins() {
+    GPIOInit init{};
+    // the buttons, pulled up on the board; the dock's 5 V through a divider. Each wakes the remote.
+    gpio_use(init, Board::stop_closed, {.net = "ESTOP_A", .mode = GPIOMode::INPUT, .wake = GPIOWake::BOTH});
+    gpio_use(init, Board::stop_open, {.net = "ESTOP_B", .mode = GPIOMode::INPUT, .wake = GPIOWake::BOTH});
+    gpio_use(init, Board::pause, {.net = "PAUSE", .mode = GPIOMode::INPUT, .wake = GPIOWake::BOTH});
+    gpio_use(init, Board::dock_detect, {.net = "DOCK_DET", .mode = GPIOMode::INPUT, .wake = GPIOWake::BOTH});
+    gpio_use(init, Board::charging, {.net = "CHG_STAT", .mode = GPIOMode::INPUT});
+    // lights, off
+    gpio_use(init, Board::red, {.net = "LED_R", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::SET});
+    gpio_use(init, Board::green, {.net = "LED_G", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::SET});
+    gpio_use(init, Board::blue, {.net = "LED_B", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::SET});
+    // the display
+    gpio_use(init, Board::lcd_clock, {.net = "LCD_SCK", .function = "spi3 sck", .mode = GPIOMode::ALTERNATE, .af = GPIOAF::AF6});
+    gpio_use(init, Board::lcd_data, {.net = "LCD_MOSI", .function = "spi3 mosi", .mode = GPIOMode::ALTERNATE, .af = GPIOAF::AF6});
+    gpio_use(init, Board::lcd_select, {.net = "LCD_CS", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::RESET});
+    gpio_use(init, Board::lcd_on, {.net = "LCD_DISP", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::RESET});
+    // the dock's data contact: one wire for both directions, only ever pulled low
+    gpio_use(init, Board::dock_data, {.net = "DOCK_DATA", .function = "usart1 tx", .mode = GPIOMode::ALTERNATE, .otype = GPIOOType::OPEN_DRAIN, .pullupd = GPIOPullUpD::PULL_UP, .af = GPIOAF::AF7});
+    gpio_use(init, Board::cell, {.net = "VCELL_SNS", .function = "adc4 in8"});
+    return init;
+}
+
 // ---- e-stop remote rev B: STM32WBA54CGU6 -------------------------------------------------------
-// From obot-cad electronics/estop/design.py (PORTS) with OBOT_RADIO=chip. Fixed in ../wba/port.c:
-// PA0 / PB8 SPI3 to the display, PA1 the cell through 1 M / 1 M (ADC4 channel 8), PB12 USART1 on
-// one wire to the dock's data contact.
+// From obot-cad electronics/estop/design.py (PORTS) with OBOT_RADIO=chip.
 struct RemoteWba54 {
     static constexpr const char* name = "e-stop remote rev B (STM32WBA54)";
     static constexpr Pin stop_closed{'B', 2};       // red button, normally closed contact: low = closed = button out
@@ -61,8 +90,15 @@ struct RemoteWba54 {
     static constexpr Pin charging{'B', 0};          // low while the charger charges
     static constexpr Pin red{'A', 3}, green{'A', 6}, blue{'B', 14};     // lit when low
     static constexpr Pin lcd_select{'A', 5}, lcd_on{'B', 9};
+    // where the processor has the function, and the board therefore the net
+    static constexpr Pin lcd_clock{'A', 0}, lcd_data{'B', 8};           // SPI3
+    static constexpr Pin dock_data{'B', 12};                            // USART1's TX pin
+    static constexpr Pin cell{'A', 1};                                  // ADC4 channel 8, behind 1 M / 1 M
+
+    static constexpr UARTInit dock_port{.port = UARTPort::USART_1, .baud = 2400, .one_wire = true};
 
     Display display;
+    OneWire<dock_port> dock_wire;
     LinkReceiver from_dock;
     DockRemote dock;
     uint32_t hello_ms = 0;
@@ -70,16 +106,9 @@ struct RemoteWba54 {
     uint32_t measured_ms = 0;
 
     void start(this auto& self) {
-        self.red.output(true);          // lights off
-        self.green.output(true);
-        self.blue.output(true);
-        self.stop_closed.wake();        // the buttons are pulled up on the board
-        self.stop_open.wake();
-        self.pause.wake();
-        self.dock_detect.wake();
-        self.charging.input();
-        port_dock_init();
-        self.display.start(self.lcd_select.port, self.lcd_select.number, self.lcd_on.port, self.lcd_on.number);
+        device_pin_config<remote_pins<std::remove_cvref_t<decltype(self)>>()>();
+        device_uart_config<dock_port>();
+        self.display.start(self.lcd_select, self.lcd_on);
     }
 
     void read(this auto& self, RemoteInputs& in) {
@@ -107,16 +136,16 @@ struct RemoteWba54 {
     void service(const RemoteState& state) {
         uint8_t byte, frame[link_frame_max];
         if (!state.in->docked) return;
-        port_dock_poll();
-        while (port_dock_read(&byte)) {
+        dock_wire.poll();
+        while (dock_wire.read(byte)) {
             if (!from_dock.put(byte)) continue;
             bool changed;
             const std::size_t length = dock.receive(from_dock.kind(), from_dock.payload(), from_dock.length(), state.address, *state.pairing, changed, frame);
             if (changed) state.pairing_changed();
-            if (length != 0) port_dock_write(frame, length);
+            if (length != 0) dock_wire.write(frame, length);
         }
         if (state.now_ms - hello_ms >= 500) {
-            port_dock_write(frame, dock.hello(*state.pairing, state.address, state.out->status.cell_level < 5, frame));
+            dock_wire.write(frame, dock.hello(*state.pairing, state.address, state.out->status.cell_level < 5, frame));
             hello_ms = state.now_ms;
         }
     }
@@ -151,6 +180,20 @@ struct RemoteModule : RemoteWba54 {
 struct RemoteEvb : RemoteWba54 {
     static constexpr const char* name = "B-WBA5M-WPAN (STM32WBA5MMG) as the e-stop remote";
     static constexpr Pin led{'A', 1};
+    static constexpr Pin console_out{'B', 12}, console_in{'A', 8};      // USART1
+
+    // Every pin of the card that is used. The console's port is ST's log, and ST's code has made
+    // its two pins what they are before this table is written: said again here, or the table
+    // would undo it. The debugger keeps its pins: this is a board for the bench.
+    static consteval GPIOInit pins() {
+        GPIOInit init{};
+        gpio_use(init, led, {.net = "LD1", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::SET});
+        gpio_use(init, pause, {.net = "B2", .mode = GPIOMode::INPUT, .pullupd = GPIOPullUpD::PULL_DOWN, .wake = GPIOWake::BOTH});
+        gpio_use(init, console_out, {.net = "T_VCP_RX", .function = "usart1 tx", .mode = GPIOMode::ALTERNATE, .af = GPIOAF::AF7});
+        gpio_use(init, console_in, {.net = "T_VCP_TX", .function = "usart1 rx", .mode = GPIOMode::ALTERNATE, .af = GPIOAF::AF7});
+        gpio_use_debugger(init);
+        return init;
+    }
 
     // typed in, in place of what is not there
     bool button_in = false, wire_off = false, docked = false;
@@ -165,8 +208,7 @@ struct RemoteEvb : RemoteWba54 {
     bool linked = false, radio_on = false;
 
     void start() {
-        led.output(true);
-        pause.wake(-1);
+        device_pin_config<pins()>();
         port_console_init();
         Text<160> text;
         text << "\r\n"

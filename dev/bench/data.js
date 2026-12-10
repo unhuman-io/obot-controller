@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796788560209,
+  "lastUpdate": 1796912244198,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -178351,6 +178351,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1064.273804,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "5f77fc44357979cc0374ed5f08103947391fed05",
+          "message": "power radio firmware: boards as classes with the STM32WBA54 as the base, and the remote on ST's module card\n\nThe boards are being built with the STM32WBA54CGU6 chip, not the\nSTM32WBA5MMG module the firmware was written for (obot-cad electronics,\ncontroller/chip and estop/chip; the remote's rev B is ordered).\n\nWhat is on which pin is now a class per board (radio/board.h,\nremote/board.h). The board that is built is the base, another board derives\nfrom it and says what differs, and the build names the class; the\napplications are the same for all:\n\n  power_radio, power_remote                 ControllerWba54, RemoteWba54\n  power_radio_module, power_remote_module   ...Module: the green light on PA4\n  power_remote_evb                          RemoteEvb: ST's B-WBA5M-WPAN\n\nFor the STM32WBA54, ST's code is compiled a second time with its header\nfor that chip. It has no switching regulator, so the line of ST's main.c\nthat switches one on is left out (wba/wba54.h); the start-up file and the\nlinker script serve as they are.\n\npower_remote_evb is the remote's program for the bench, on ST's card with\nthe module: one button (PAUSE), one light, and a console on the debug\nprobe's serial port in place of the red button, the dock, the cell and the\ndisplay. The pairing is typed in, \"beacon\" puts the heartbeat on the air\nwith no robot to hear it, \"sleep\" allows Stop mode. What a line means and\nthe text that comes back are in common/console.cppm, tested with the rest.\n\nAll five build with gcc and clang; the host tests pass. Nothing has run on\na board or a card.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F",
+          "timestamp": "2026-12-10T06:07:06-08:00",
+          "tree_id": "70d6f009a401c96de5bb003b084a8477236b9b04",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/5f77fc44357979cc0374ed5f08103947391fed05"
+        },
+        "date": 1796912242910,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles",
+            "value": 791,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles",
+            "value": 2275,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles",
+            "value": 2340.15,
+            "unit": "cycles",
+            "extra": "2316 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period",
+            "value": 3399.6,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles",
+            "value": 796.046,
+            "unit": "cycles",
+            "extra": "797 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period",
+            "value": 16999.6,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size",
+            "value": 231124,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size",
+            "value": 6916,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size",
+            "value": 231420,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size",
+            "value": 8704,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size",
+            "value": 87416,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used",
+            "value": 2987,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used",
+            "value": 7644,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime",
+            "value": 34473593,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1303.226196,
             "unit": "Hz",
             "extra": "0 times"
           }

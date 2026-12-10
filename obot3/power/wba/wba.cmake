@@ -1,25 +1,40 @@
-# The radio firmware of the power board and of the e-stop remote (STM32WBA5MMG), on ST's
-# STM32CubeWBA package: see ../README.md. Included from obot3/CMakeLists.txt when STM32CUBE_WBA
-# points at the package (fetch_stm32cubewba.sh gets it).
+# The radio firmware of the power board and of the e-stop remote, on ST's STM32CubeWBA package:
+# see ../README.md. Included from obot3/CMakeLists.txt when STM32CUBE_WBA points at the package
+# (fetch_stm32cubewba.sh gets it).
+#
+# Two processors: the STM32WBA54 of the boards as built (rev B), and the STM32WBA5MMG module
+# (an STM32WBA55 with its crystals and antenna) of the boards as first drawn and of ST's card
+# B-WBA5M-WPAN. The programs:
+#
+#   power_radio, power_remote                  the boards with the STM32WBA54
+#   power_radio_module, power_remote_module    the same boards with the module (not built)
+#   power_remote_evb                           the remote's program on B-WBA5M-WPAN, with a console
+#
+# Which board a program is for is a class of ../radio/board.h or ../remote/board.h.
 #
 # Nothing of ST's is copied into this repository. Their example BLE_BeaconHCI (the Bluetooth LE
 # link layer used through HCI commands, no host stack) is compiled from the package as it is,
 # all but the four files that are its beacons; ours take their place (port.c, the applications).
 # Three of its headers are extended, not replaced: overlay/ is first on the include path and
 # each file there includes ST's with #include_next. The example is for ST's Nucleo board with
-# the bare STM32WBA55; the module's start-up file, linker script and device name are those of
-# ST's own project for its module board (B-WBA5M-WPAN), and the link layer library is the one
-# that can also listen (ST's beacon only sends).
+# the STM32WBA55; what is different for our two processors:
+#
+#   STM32WBA54     ST's header for it; no switching regulator (wba54.h). The start-up file is
+#                  the example's own: the three processors have the same interrupts.
+#   STM32WBA5MMG   ST's header for it; the start-up file of ST's project for its module card.
+#
+# Both get the linker script of ST's project for the module card (the three have the same
+# memory; it keeps the last 16 K of the flash free), and the link layer library that can also
+# listen (ST's beacon only sends).
 set(WBA ${STM32CUBE_WBA})
 set(WBA_APP ${WBA}/Projects/NUCLEO-WBA55CG/Applications/BLE/BLE_BeaconHCI)
 set(WBA_MODULE ${WBA}/Projects/B-WBA5M-WPAN/Applications/BLE/BLE_HR_P2PServer/STM32CubeIDE)
 set(WBA_WPAN ${WBA}/Middlewares/ST/STM32_WPAN)
 get_filename_component(POWER_DIR ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)   # no ".." left in it: cmake 3.28 needs that for module files
 
-add_library(power_wba_platform OBJECT
+set(POWER_WBA_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/port.c
     ${WBA}/Drivers/STM32WBAxx_HAL_Driver/Src/stm32wbaxx_hal_spi.c
-    ${WBA_MODULE}/Application/User/Startup/startup_stm32wba5mjghx.s
     ${WBA_APP}/STM32CubeIDE/Application/User/Core/syscalls.c
     ${WBA_APP}/STM32CubeIDE/Application/User/Core/sysmem.c
     ${WBA_APP}/Core/Src/app_entry.c
@@ -107,9 +122,7 @@ add_library(power_wba_platform OBJECT
     ${WBA}/Utilities/sequencer/stm32_seq.c
     ${WBA}/Utilities/tim_serv/stm32_timer.c
     ${WBA}/Utilities/trace/adv_trace/stm32_adv_trace.c)
-target_link_libraries(power_wba_platform PUBLIC arch_cortex_m33f)
-target_compile_definitions(power_wba_platform PUBLIC USE_HAL_DRIVER USE_FULL_LL_DRIVER STM32WBA5Mxx BLE_LL)
-target_include_directories(power_wba_platform PUBLIC
+set(POWER_WBA_INCLUDES
     ${CMAKE_CURRENT_LIST_DIR}/overlay       # first: app_conf.h, ble_conf.h and the HAL's conf, each on top of ST's
     ${CMAKE_CURRENT_LIST_DIR}
     ${WBA_APP}/Core/Inc
@@ -147,16 +160,36 @@ target_include_directories(power_wba_platform PUBLIC
     ${WBA}/Utilities/sequencer
     ${WBA}/Utilities/tim_serv
     ${WBA}/Utilities/trace/adv_trace)
-# ST's libraries are built with gcc's enums (as small as their values allow); clang has to be told.
-# No link time optimisation across code that is not ours.
-target_compile_options(power_wba_platform PUBLIC -fno-lto $<$<OR:$<C_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:Clang>>:-fshort-enums>)
-target_compile_options(power_wba_platform PRIVATE -w)    # ST's code is not written for -Werror
-set_target_properties(power_wba_platform PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+
+# power_wba_platform(<library> <STM32WBA54xx | STM32WBA5Mxx> [definitions...]): ST's code and port.c for one
+# processor. POWER_WBA_CONSOLE among the definitions: with ST's log on USART1, for port.h's console.
+function(power_wba_platform name device)
+    if(device STREQUAL STM32WBA54xx)
+        set(startup ${WBA_APP}/STM32CubeIDE/Application/User/Startup/startup_stm32wba55cgux.s)
+    else()
+        set(startup ${WBA_MODULE}/Application/User/Startup/startup_stm32wba5mjghx.s)
+    endif()
+    add_library(${name} OBJECT ${startup} ${POWER_WBA_SOURCES})
+    target_link_libraries(${name} PUBLIC arch_cortex_m33f)
+    target_compile_definitions(${name} PUBLIC USE_HAL_DRIVER USE_FULL_LL_DRIVER ${device} BLE_LL ${ARGN})
+    target_include_directories(${name} PUBLIC ${POWER_WBA_INCLUDES})
+    # ST's libraries are built with gcc's enums (as small as their values allow); clang has to be told.
+    # No link time optimisation across code that is not ours.
+    target_compile_options(${name} PUBLIC -fno-lto $<$<OR:$<C_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:Clang>>:-fshort-enums>)
+    target_compile_options(${name} PRIVATE -w)    # ST's code is not written for -Werror
+    if(device STREQUAL STM32WBA54xx)
+        target_compile_options(${name} PRIVATE $<$<COMPILE_LANGUAGE:C>:-include> $<$<COMPILE_LANGUAGE:C>:${POWER_DIR}/wba/wba54.h>)
+    endif()
+    set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+endfunction()
+power_wba_platform(power_wba54 STM32WBA54xx)
+power_wba_platform(power_wba5mmg STM32WBA5Mxx)
+power_wba_platform(power_wba5mmg_console STM32WBA5Mxx POWER_WBA_CONSOLE)
 
 # (ST's sysmem.c gets NULL and ptrdiff_t through gcc's errno.h; other C libraries' do not bring them)
 set_source_files_properties(${WBA_APP}/STM32CubeIDE/Application/User/Core/sysmem.c PROPERTIES COMPILE_OPTIONS "-include;stddef.h")
 
-# ST's linker script for the module is written for GNU ld; lld stops at two things in it. It
+# ST's linker script for the module card is written for GNU ld; lld stops at two things in it. It
 # uses its RAM region a few lines before it defines it: the build's copy has that line moved to
 # the end. And it marks sections (READONLY), which only says what a section in the flash is
 # anyway: left out. Its last 16 K of flash are kept free of code ("NVM"); the pairing record
@@ -168,17 +201,18 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld "${power_wba_ld}\n_estack = ORIGIN(RAM) + LENGTH(RAM);\n")
 
-# add_power_wba_target(<name> <application source>)
-function(add_power_wba_target name source)
+# add_power_wba_target(<name> <platform library> <application source> [definitions...])
+function(add_power_wba_target name platform source)
     set(tgt ${name}.elf)
     add_executable(${tgt} ${source})
+    target_compile_definitions(${tgt} PRIVATE ${ARGN})
     # (the two libraries call each other: GNU ld has to be told to look again)
-    target_link_libraries(${tgt} PRIVATE power_wba_platform -Wl,--start-group
+    target_link_libraries(${tgt} PRIVATE ${platform} -Wl,--start-group
         ${WBA_WPAN}/link_layer/ll_cmd_lib/lib/LinkLayer_BLE_Basic_V3_0.a
         ${WBA_WPAN}/ble/stack/lib/stm32wba_ble_stack_llo.a -Wl,--end-group)
     target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${POWER_DIR} FILES
         ${POWER_DIR}/common/frame.cppm ${POWER_DIR}/common/font.cppm ${POWER_DIR}/common/screen.cppm ${POWER_DIR}/common/aes.cppm
-        ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm)
+        ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm ${POWER_DIR}/common/console.cppm)
     target_compile_options(${tgt} PRIVATE -fno-use-cxa-atexit -fno-threadsafe-statics -fno-exceptions -fno-rtti -fno-unwind-tables)
     set_target_properties(${tgt} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_options(${tgt} PRIVATE -fno-lto -T${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld
@@ -188,5 +222,11 @@ function(add_power_wba_target name source)
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${tgt}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
 endfunction()
 
-add_power_wba_target(power_radio ${POWER_DIR}/radio/radio_app.cpp)      # the power board's radio module
-add_power_wba_target(power_remote ${POWER_DIR}/remote/remote_app.cpp)   # the e-stop remote
+# the boards as built, with the STM32WBA54
+add_power_wba_target(power_radio power_wba54 ${POWER_DIR}/radio/radio_app.cpp POWER_RADIO_BOARD=ControllerWba54)
+add_power_wba_target(power_remote power_wba54 ${POWER_DIR}/remote/remote_app.cpp POWER_REMOTE_BOARD=RemoteWba54)
+# the same boards with the STM32WBA5MMG module
+add_power_wba_target(power_radio_module power_wba5mmg ${POWER_DIR}/radio/radio_app.cpp POWER_RADIO_BOARD=ControllerModule)
+add_power_wba_target(power_remote_module power_wba5mmg ${POWER_DIR}/remote/remote_app.cpp POWER_REMOTE_BOARD=RemoteModule)
+# the remote's program on ST's B-WBA5M-WPAN, for the bench
+add_power_wba_target(power_remote_evb power_wba5mmg_console ${POWER_DIR}/remote/remote_app.cpp POWER_REMOTE_BOARD=RemoteEvb)

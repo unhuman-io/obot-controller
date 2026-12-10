@@ -1,6 +1,6 @@
-// port.h on an STM32WBA5MMG module, on top of ST's HAL and of ST's example
-// BLE_BeaconHCI from STM32CubeWBA, whose files are compiled as they are (see
-// ../README.md): its start-up brings up clocks, RTC, timer server, sequencer,
+// port.h on an STM32WBA54 or an STM32WBA5MMG module (wba.cmake builds it for
+// each), on top of ST's HAL and of ST's example BLE_BeaconHCI from
+// STM32CubeWBA, whose files are compiled as they are (see ../README.md): its start-up brings up clocks, RTC, timer server, sequencer,
 // low power manager and the Bluetooth LE link layer, and at the end of that
 // calls IBeacon_Process(), which is here and starts our application.
 #include <string.h>
@@ -313,6 +313,38 @@ bool port_dock_read(uint8_t* byte) {
         dock_echo--;                    // what we sent ourselves
     }
 }
+
+// ---- the console: ST's log, which has USART1 on PB12 / PA8 at 115200 baud ------------------
+#if (CFG_LOG_SUPPORTED != 0)
+#include "stm32_adv_trace.h"
+
+static volatile char console_queue[128];
+static volatile uint32_t console_head, console_tail;
+
+// from the UART's interrupt, a character at a time
+static void console_received(uint8_t* data, uint16_t size, uint8_t error) {
+    (void)error;
+    for (uint16_t k = 0; k < size; k++) {
+        if (console_head - console_tail < sizeof console_queue) {
+            console_queue[console_head % sizeof console_queue] = (char)data[k];
+            console_head++;
+        }
+    }
+    UTIL_SEQ_SetTask(TASK_TICK, CFG_SEQ_PRIO_0);
+}
+
+// (ST's start-up has started its own reader of this port, which does nothing here: ours takes its place)
+void port_console_init(void) { UTIL_ADV_TRACE_StartRxProcess(console_received); }
+
+void port_console_write(const char* text, size_t length) { UTIL_ADV_TRACE_Send((const uint8_t*)text, (uint16_t)length); }
+
+bool port_console_read(char* c) {
+    if (console_tail == console_head) return false;
+    *c = console_queue[console_tail % sizeof console_queue];
+    console_tail++;
+    return true;
+}
+#endif
 
 // ---- radio --------------------------------------------------------------------------------
 #define COMPANY 0xFFFFU     // "manufacturer data" of nobody: the Bluetooth number for tests and in-house use

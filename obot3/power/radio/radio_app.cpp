@@ -1,25 +1,16 @@
-// The power board's radio module (STM32WBA5MMG): the one part of the robot
-// that is always powered. It sleeps, listens for the remote for a moment
+// The power board's radio processor: the one part of the robot that is always
+// powered. It sleeps, listens for the remote for a moment
 // every second, and watches the power button; it starts the converters (and
 // with them the main controller, ../main); it hears the remote's red button
 // and holds the motor bus off, by a line of its own, whenever it does not hear
 // it say "out"; it draws the status screen and drives the three lights.
 //
-// What is decided is in power.logic (ControllerLogic), tested on a PC. This
-// file is the pins and the messages around it; the processor and the radio
-// are behind ../wba/port.h.
-//
-//   PC13 power button (low = down)     PB13 pairing button (low = down; held: forget the remote)
-//   PB2  DCDC_ON, PB15 V5_ON           the 12 V converter, the 5 V converter (= the main controller's supply)
-//   PB0  BUS_KILL, open drain          low = the bus eFuse's enable held low
-//   PA8  G5_RST, open drain            low = the main controller in reset       PA9  G5_BOOT: high at its reset = its boot loader
-//   PB5 / PA10  LPUART1                link to the main controller
-//   PB12 USART1, one wire              the dock's data contact
-//   PA3 red, PA4 green, PB14 blue      lights, lit when low
-//   PA0 / PB8 SPI3, PA5 CS, PB9 DISP   display
-//   PA1  ADC                           battery voltage, 2.2 M / 100 k
+// What is decided is in power.logic (ControllerLogic), tested on a PC. What is
+// on which pin is the board's class in board.h: the build names it
+// (POWER_RADIO_BOARD). This file is the messages between the two; the
+// processor and the radio are behind ../wba/port.h.
 #include <cstring>
-#include "../wba/display.h"
+#include "board.h"
 #include "port.h"
 import power.aes;
 import power.messages;
@@ -27,9 +18,13 @@ import power.logic;
 import power.dock;
 import power.screen;
 
+#ifndef POWER_RADIO_BOARD
+#define POWER_RADIO_BOARD ControllerWba54
+#endif
+
 namespace {
+POWER_RADIO_BOARD board;
 ControllerLogic logic;
-Display display;
 
 Pairing pairing;
 Aes128 key;
@@ -56,8 +51,6 @@ bool dock_seen, dock_wants_charge;
 uint16_t battery_cv;
 uint32_t measured_ms, reported_ms, sent_ms;
 int listening = -1;             // 0 not, 1 a window a second, 2 all the time
-ScreenData shown;
-bool drawn;
 
 void new_session() {
     session = port_random();
@@ -111,19 +104,7 @@ extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t)
 }
 
 extern "C" void app_init(void) {
-    port_pin_output('B', 0, true, false);       // the bus held off
-    port_pin_output('B', 2, false, false);      // converters off
-    port_pin_output('B', 15, false, false);
-    port_pin_output('A', 8, true, true);        // the main controller not held in reset
-    port_pin_output('A', 9, false, false);      // and to start its program, not its boot loader
-    port_pin_output('A', 3, false, true);       // lights off
-    port_pin_output('A', 4, false, true);
-    port_pin_output('B', 14, false, true);
-    port_pin_wake('C', 13, 0);                  // power button: pulled up on the board
-    port_pin_input('B', 13, 0);                 // pairing button: pulled up on the board
-    port_link_init();
-    port_dock_init();
-    display.start('A', 5, 'B', 9);
+    board.start();
 
     uint8_t record[pairing_record_size];
     port_radio_address(own_address);
@@ -145,14 +126,14 @@ extern "C" void app_tick(void) {
     }
     dock_poll(now);
     if (now - measured_ms >= 500 || measured_ms == 0) {
-        battery_cv = static_cast<uint16_t>(static_cast<uint32_t>(port_adc_mv()) * 23 / 10);
+        battery_cv = board.battery_cv();
         measured_ms = now;
     }
 
     ControllerInputs in;
     in.now_ms = now;
-    in.power_button = !port_pin_read('C', 13);
-    in.pair_button = !port_pin_read('B', 13);
+    in.power_button = !board.power_button.read();
+    in.pair_button = !board.pair_button.read();
     in.remote_fresh = heard && now - heard_ms < heartbeat_timeout_ms;
     in.remote = remote;
     in.main_fresh = main_heard && now - main_ms < main_timeout_ms;
@@ -161,9 +142,9 @@ extern "C" void app_tick(void) {
     in.battery_cv = battery_cv;
     const ControllerOutputs out = logic.update(in);
 
-    port_pin_write('B', 0, !out.bus_kill);      // open drain: high lets go
-    port_pin_write('B', 2, out.converters_on);
-    port_pin_write('B', 15, out.converters_on);
+    board.bus_kill.write(!out.bus_kill);        // open drain: high lets go
+    board.converter_12v.write(out.converters_on);
+    board.converter_5v.write(out.converters_on);
 
     if (out.forget_remote && pairing.valid) {
         pairing = Pairing{};
@@ -201,18 +182,8 @@ extern "C" void app_tick(void) {
         sent_ms = now;
     }
 
-    const Lights light = lights(out.status.state, in.remote_fresh, false, true, now);
-    port_pin_write('A', 3, !light.red);
-    port_pin_write('A', 4, !light.green);
-    port_pin_write('B', 14, !light.blue);
-
-    const ScreenData screen{out.status, remote, in.remote_fresh, false};
-    const bool same = drawn && screen.robot == shown.robot && screen.remote == shown.remote && screen.linked == shown.linked;
-    if (!same || now - display.flipped_ms >= 500) {
-        display.show(screen, now);
-        shown = screen;
-        drawn = true;
-    }
+    board.light(lights(out.status.state, in.remote_fresh, false, true, now));
+    board.display.update(ScreenData{out.status, remote, in.remote_fresh, false}, now);
 
     // Off, nothing pressed, nobody on the dock: asleep between the radio's
     // windows, awake twice a second for the display. Else: every 20 ms, clocks on.

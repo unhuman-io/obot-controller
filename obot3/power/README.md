@@ -6,25 +6,29 @@ deck, and the wireless e-stop remote. Three processors, three programs:
 | Program | Processor | Where | Does |
 |---|---|---|---|
 | `power_main` | STM32G564RET6 | power board | measures battery, motor bus and the computer's supplies; switches the 12 V output and its half of the bus eFuse's enable; CAN |
-| `power_radio` | STM32WBA5MMG module | power board | always powered: power button, remote, dock, display, lights; starts the converters (and so `power_main`); its own line to hold the bus off |
-| `power_remote` | STM32WBA5MMG module | remote | red button (two contacts), pause button, display, lights, one lithium cell |
+| `power_radio` | STM32WBA54CGU6 | power board | always powered: power button, remote, dock, display, lights; starts the converters (and so `power_main`); its own line to hold the bus off |
+| `power_remote` | STM32WBA54CGU6 | remote | red button (two contacts), pause button, display, lights, one lithium cell |
 
-**None of it has run on hardware**: the boards are not built yet. What decides anything (when the
+The two radio programs are also built for other boards (`Boards` below): the same circuits with
+the STM32WBA5MMG module, as they were first drawn, and the remote's program for ST's evaluation
+card of that module, `power_remote_evb`, to try it on the bench before a board is there.
+
+**None of it has run on hardware**: the remote (rev B) is ordered, the power board is not built. What decides anything (when the
 bus is on, what a button means, what goes over the air and whether it is believed, the pairing,
 the screens) is in modules without hardware in them and is tested on a PC. The rest is compiled,
 by gcc and by clang, and has never met a board. `Open points` below lists what was assumed.
 
 ## How it behaves
 
-- **Off.** Only the radio module is powered (from the battery, through a micropower regulator),
+- **Off.** Only the radio processor is powered (from the battery, through a micropower regulator),
   asleep in Stop mode. Twice a second it wakes for a moment to keep the display alive; once a
   second it says its status on the air and listens for 30 ms. The power button wakes it at once.
-- **On**: the power button (short press), or PAUSE held on the remote. The radio module starts
+- **On**: the power button (short press), or PAUSE held on the remote. The radio processor starts
   the two converters, which powers the main controller; the computer's 12 V output follows.
-- **The motor bus** is on only while both processors agree. The radio module lets go of the
+- **The motor bus** is on only while both processors agree. The radio processor lets go of the
   eFuse's enable only while an authenticated message from the paired remote, saying its red
   button is out, is less than 300 ms old; the main controller drives the same line high only
-  while the radio module, heard in the last 300 ms, allows it and the battery is in range. So a
+  while the radio processor, heard in the last 300 ms, allows it and the battery is in range. So a
   remote that is out of range, flat or broken, a wire off the red button, either processor
   hanging (the main controller has a watchdog; a processor in reset drives nothing): bus off.
 - **Pause.** After anything that took the bus away the robot is *paused*: letting the red button
@@ -62,14 +66,71 @@ time while it is off; the remote all the time until it hears the robot and then 
 ## Layout
 
     common/     no hardware: frame (display bytes), font, screen, aes (AES-128, CMAC), messages,
-                logic (the three state machines, buttons, lights), dock (pairing), ina228
+                logic (the three state machines, buttons, lights), dock (pairing), ina228,
     test/       run.sh: builds common/ for the host and runs test_power.cpp (g++ 14 or newer)
     main/       power_main: bare metal, in the style of the other obot3 firmware (constexpr init
                 structs, device modules of motorlib, coroutine tasks); a UART and an I2C module
+                console (the bench card's commands and its text)
     wba/        port.h and port.c: pins, display SPI, ADC, UARTs, radio, flash record for the two
                 radio programs; wba.cmake; overlay/: three of ST's configuration headers, extended
-    radio/      power_radio's application
-    remote/     power_remote's application
+    radio/      power_radio: board.h (its boards), radio_app.cpp
+    remote/     power_remote: board.h (its boards), remote_app.cpp
+
+## Boards
+
+What is on which pin, and what a board has at all, is a class in `radio/board.h` or
+`remote/board.h`. The board that is built is the base class; another board is a class derived
+from it that says only what is different. The applications are the same for all of them, and the
+build names the class (`wba/wba.cmake`):
+
+| Program | Class | Board | Processor |
+|---|---|---|---|
+| `power_radio` | `ControllerWba54` | power board rev B (`obot-cad electronics/controller/chip`) | STM32WBA54CGU6 |
+| `power_remote` | `RemoteWba54` | e-stop remote rev B (`electronics/estop/chip`) | STM32WBA54CGU6 |
+| `power_radio_module` | `ControllerModule` | power board rev A, not built | STM32WBA5MMG |
+| `power_remote_module` | `RemoteModule` | e-stop remote rev A, not built | STM32WBA5MMG |
+| `power_remote_evb` | `RemoteEvb` | ST's B-WBA5M-WPAN | STM32WBA5MMG |
+
+The module is an STM32WBA55 with its crystals and antenna. Between the two processors:
+
+- **Pins.** One differs: the green light is on PA6 with the chip (its package has no PA4) and on
+  PA4 with the module. That is all `ControllerModule` and `RemoteModule` say.
+- **Supply.** The STM32WBA54 has no switching regulator. ST's example switches the STM32WBA55's
+  on; for the STM32WBA54 that line is left out (`wba/wba54.h`) and the chip stays on its linear
+  regulator (obot-cad's figures for it: 10.5 mA sending at 0 dBm, 7.9 mA receiving).
+- **Crystals.** ST's start-up looks in the processor for a stored trim value of the 32 MHz
+  crystal, which the module is expected to come with. A bare chip has none, and the start-up
+  then uses its own default (`Open points`).
+
+### On ST's B-WBA5M-WPAN (`power_remote_evb`)
+
+The card (MB2131, UM3450) is the module with one button (B2, PC13), one light (LD1, PA1) and a
+serial port at the debug connector. It has no red button, no dock, no cell and no display: a
+console stands in for them. The remote's logic, its messages, the radio, the pairing record in
+the flash and the sleep are the same code as on the remote.
+
+- **Connect** an STLINK-V3 to CN3 (STDC14); the USB-C socket only powers the card. The probe
+  gives the PC the debug port and a serial port: 115200 baud, 8N1. `?` lists the commands.
+- **Flash** `power_remote_evb.bin` at 0x08000000 (or the `.elf`), for instance
+  `STM32_Programmer_CLI -c port=SWD -w power_remote_evb.elf -rst`.
+- **B2** is the PAUSE button. **LD1** is lit whenever any of the remote's three lights would be.
+- **Console**: `s` pushes and releases the red button, `w` takes a wire off it, `p` and `h`
+  press and hold PAUSE, `d` puts it on the dock, `c 3600` sets the cell's voltage, `i` says what
+  is going on. A line is printed whenever the button, the link or the robot's state changes.
+- **Pairing** is typed in, since there is no dock: `pair <address> <key>` with the other end's
+  radio address (as `i` prints it there) and 32 hex digits of key. `unpair` forgets it.
+- **`beacon`** puts the heartbeat on the air every 20 ms without a robot to hear it (session 0):
+  a phone's Bluetooth scanner shows the card's address with 17 bytes of manufacturer data
+  (company 0xFFFF) whose first four count up. The first thing to try: it shows the radio works.
+- **`sleep`** allows Stop mode once the radio is off (30 s after the last press, with no robot).
+  The console hears nothing while the card is asleep; B2 wakes it for another 30 s.
+- This build keeps the debugger connected, also in Stop mode, and prints ST's own warnings on
+  the same port. The builds for our boards give the debug pins up to save current: a probe gets
+  in with the reset line ("connect under reset").
+
+Not there yet: something to be the robot's end on a second card or a PC, so until a power board
+exists the card can show that the program starts, the buttons and the record work and the radio
+sends, but not a link.
 
 ## Building
 
@@ -80,10 +141,11 @@ The two radio programs need ST's STM32CubeWBA package, which is not in this repo
 
     obot3/power/fetch_stm32cubewba.sh                   # v1.11.0, 750 MB, to ~/src/STM32CubeWBA
     cmake --preset gcc -DSTM32CUBE_WBA=$HOME/src/STM32CubeWBA
-    cmake --build --preset gcc -t power_radio.elf -t power_remote.elf
+    cmake --build --preset gcc -t power_radio.elf -t power_remote.elf -t power_remote_evb.elf
 
 They are built on ST's example `BLE_BeaconHCI`: its start-up (clocks, RTC, timer server, low
-power manager) and ST's Bluetooth LE link layer, used through HCI commands only. ST's files are
+power manager) and ST's Bluetooth LE link layer, used through HCI commands only. ST's code is
+compiled once for each processor. ST's files are
 compiled from the package unchanged and none is copied here; ST's licence for them (SLA0044)
 allows their use on ST's processors. See `wba/wba.cmake` for exactly what is taken from where.
 
@@ -99,12 +161,23 @@ faults, pause, voltages, currents, energy).
 
 Assumed, to be checked on the first board:
 
-- **Radio module pins**: alternate functions are those ST's own examples use on the same pins
-  (SPI3 on PA0 / PB8: AF6, LPUART1 on PB5 / PA10: AF8, USART1 on PB12: AF7, PA1 = ADC channel 8).
-  The module's datasheet has no alternate function table and the STM32WBA55's was not at hand.
-- **ST's example is for the Nucleo board**; the module's start-up file, linker script, device
-  name and power table are those of ST's project for its module board. The radio (crystal
-  trimming from the module's OTP, power table 0) has not been on the air.
+- **Radio processor pins**: alternate functions are those ST's own examples use on the same pins
+  (SPI3 on PA0 / PB8: AF6, LPUART1 on PB5 / PA10: AF8, USART1 on PB12: AF7, PA1 = ADC channel 8);
+  obot-cad checks the functions themselves against ST's pin data for both processors.
+- **ST's example is for the Nucleo board with the STM32WBA55.** For the module: the start-up
+  file, linker script, device name and power table of ST's project for its module card. For
+  the STM32WBA54: ST's header for it, the example's start-up file (the interrupts are the same),
+  the same linker script (the memory is the same), no switching regulator, power table 0
+  (VDDRFPA is at 3.0 V on our boards). No radio has been on the air.
+- **STM32WBA54, the 32 MHz crystal**: nothing is stored in a bare chip to trim it, so ST's
+  start-up uses its default (0x0C), made for the crystal on the Nucleo board. Ours is the
+  NX2016SA the datasheet names; its frequency on our board is to be measured, and the value set
+  if it is off (Bluetooth allows 50 ppm in all).
+- **STM32WBA54, the 32 kHz crystal**: ST's start-up drives it at "medium low", as on the Nucleo
+  board. Ours (ABS06-107, 4 pF) was chosen to run at the lowest drive; whether it starts and
+  stays within its drive level at this one is to be checked.
+- **B-WBA5M-WPAN**: B2 is taken to read high when pressed and to need a pull-down (as ST's
+  board support package sets it up), LD1 to be lit when low (UM3450).
 - **Stop mode with our peripherals**: LPUART1, USART1 and SPI3 are only used with Stop mode
   switched off; the two UARTs run from the 16 MHz internal oscillator, assumed to stay on then.
 - **Sleep current** has not been measured, nor the 30 ms a second of listening against the
@@ -118,7 +191,7 @@ Assumed, to be checked on the first board:
 Not written:
 
 - the battery pack's data line (protocol unknown);
-- reprogramming the main controller from the radio module (the wiring is there: its reset, boot
+- reprogramming the main controller from the radio processor (the wiring is there: its reset, boot
   pin and boot loader UART);
 - obot3's text api and debug monitor in `power_main`; a CAN boot loader for it;
 - charging the remote while the robot is off works by starting the converters (the main

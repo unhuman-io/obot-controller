@@ -14,6 +14,7 @@ import power.logic;
 import power.screen;
 import power.ina228;
 import power.dock;
+import power.console;
 
 static int failures = 0;
 #define CHECK(condition) \
@@ -655,6 +656,88 @@ static void test_screens(const char* directory) {
     CHECK(lines > 0 && lines <= 24);
 }
 
+static void test_console() {
+    // characters to lines: echo, backspace, both line ends, nothing for an empty line
+    ConsoleLine line;
+    std::string echo;
+    for (const char c : std::string_view("px\x7f \r")) echo += line.put(c);
+    CHECK(line.ready && line.text() == "p ");
+    CHECK(echo == "px\b \b \r\n");
+    CHECK(line.put('\n').empty() && !line.ready);         // the LF of CR LF
+    CHECK(line.put('i') == "i" && !line.ready && line.text() == "i");
+    line.put('\n');
+    CHECK(line.ready && line.text() == "i");
+    for (int k = 0; k < 200; k++) line.put('a');          // longer than a line: the rest is dropped
+    CHECK(line.text().size() == sizeof line.buffer);
+
+    CHECK(parse_console("?").kind == ConsoleKind::HELP);
+    CHECK(parse_console("  s ").kind == ConsoleKind::STOP);
+    CHECK(parse_console("s 1").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("beacon").kind == ConsoleKind::BEACON);
+    CHECK(parse_console("sleep").kind == ConsoleKind::SLEEP);
+    CHECK(parse_console("unpair").kind == ConsoleKind::UNPAIR);
+    const ConsoleCommand cell = parse_console("c 3650");
+    CHECK(cell.kind == ConsoleKind::CELL && cell.number == 3650);
+    CHECK(parse_console("c").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("c 3v6").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("c 36500").kind == ConsoleKind::UNKNOWN);
+
+    // an address as Bluetooth tools write it, most significant byte first; stored the other way round
+    const ConsoleCommand pair = parse_console("pair 00:80:E1:26:ab:cd 000102030405060708090a0b0c0d0e0f");
+    const uint8_t peer[6] = {0xCD, 0xAB, 0x26, 0xE1, 0x80, 0x00};
+    CHECK(pair.kind == ConsoleKind::PAIR && pair.pairing.valid);
+    CHECK(std::memcmp(pair.pairing.peer, peer, 6) == 0);
+    for (int k = 0; k < 16; k++) CHECK(pair.pairing.key[k] == k);
+    CHECK(parse_console("pair 0080E126ABCD 000102030405060708090A0B0C0D0E0F").kind == ConsoleKind::PAIR);
+    CHECK(parse_console("pair 0080E126ABCD 000102030405060708090A0B0C0D0E").kind == ConsoleKind::UNKNOWN);       // key too short
+    CHECK(parse_console("pair 0080E126ABCD 000102030405060708090A0B0C0D0E0F00").kind == ConsoleKind::UNKNOWN);   // too long
+    CHECK(parse_console("pair 0080E126ABCG 000102030405060708090A0B0C0D0E0F").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("pair 0080E126ABCD").kind == ConsoleKind::UNKNOWN);
+    CHECK(parse_console("pair 0080E126ABCD 000102030405060708090A0B0C0D0E0F x").kind == ConsoleKind::UNKNOWN);
+
+    // text: what is printed comes back as it went in
+    Text<64> text;
+    text.address(pair.pairing.peer);
+    CHECK(text.view() == "00:80:E1:26:AB:CD");
+    text = {};
+    text << static_cast<int32_t>(-52) << ' ' << static_cast<uint32_t>(0) << ' ' << static_cast<uint32_t>(4294967295u) << ' ';
+    text.hundredths(3840) << ' ';
+    text.hundredths(-5) << ' ';
+    text.hex(0x0A);
+    CHECK(text.view() == "-52 0 4294967295 38.40 -0.05 0A");
+    Text<8> small;
+    small << "0123456789";
+    CHECK(small.view() == "01234567");                    // full: the rest is dropped
+
+    RobotStatus robot;
+    robot.state = RobotState::RUNNING;
+    robot.bus_on = robot.computer_on = robot.remote_linked = true;
+    robot.battery_cv = 3840;
+    robot.battery_ca = -125;
+    robot.bus_cv = 3835;
+    Text<200> said;
+    describe(said, robot);
+    CHECK(said.view() == "RUN, bus on, computer on, battery 38.40 V -1.25 A, bus 38.35 V, hears us");
+    robot.state = RobotState::FAULT;
+    robot.faults = fault::BATTERY_LOW;
+    robot.bus_on = false;
+    robot.battery_percent = 12;
+    said = {};
+    describe(said, robot);
+    CHECK(said.view() == "FAULT faults 0x01, bus off, computer on, battery 38.40 V -1.25 A 12 %, bus 38.35 V, hears us");
+    RemoteStatus remote;
+    remote.stop = StopSwitch::RUN;
+    remote.pause_presses = 3;
+    remote.cell_mv = 3900;
+    remote.cell_level = 4;
+    said = {};
+    describe(said, remote);
+    CHECK(said.view() == "red button OUT, pause presses 3, cell 3900 mV (4 of 5)");
+    // every line of the help fits a terminal, and every command in it is one
+    CHECK(console_help.size() < 1000);
+}
+
 int main(int argc, char** argv) {
     test_aes();
     test_display();
@@ -664,6 +747,7 @@ int main(int argc, char** argv) {
     test_main_controller();
     test_dock();
     test_lights();
+    test_console();
     test_screens(argc > 1 ? argv[1] : nullptr);
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

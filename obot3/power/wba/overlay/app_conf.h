@@ -12,10 +12,25 @@
 #undef CFG_BEACON_TYPE
 #define CFG_BEACON_TYPE (CFG_IBEACON_TYPE)
 
-// The STM32WBA5MMG module has no external power amplifier or SMPS variant to
-// choose: table 0, as ST's projects for its module board (B-WBA5M-WPAN).
+// The transmitter's supply (VDDRFPA) is at the full supply voltage: on our
+// boards with the STM32WBA54 it is wired so, and in the STM32WBA5MMG module
+// too (ST's projects for its module board, B-WBA5M-WPAN, say table 0). ST's
+// Nucleo board, which the example is for, feeds it from the switching
+// regulator instead (table 1).
 #undef CFG_RF_TX_POWER_TABLE_ID
 #define CFG_RF_TX_POWER_TABLE_ID (0)
+
+// A console (port.h): ST's log on USART1, PB12 / PA8, which the console's
+// text and characters go through. Only where the build asks for it.
+// Such a build is for the bench: the debugger stays connected as well, also
+// through Stop mode. (Without it ST's start-up gives the two debug pins up,
+// and a probe gets in only with the reset line: "connect under reset".)
+#ifdef POWER_WBA_CONSOLE
+#undef CFG_LOG_SUPPORTED
+#define CFG_LOG_SUPPORTED (1U)
+#undef CFG_DEBUGGER_LEVEL
+#define CFG_DEBUGGER_LEVEL (2)
+#endif
 
 // Sleep between radio events and timers in Stop 1: the pins keep their
 // levels (the bus kill line, the converter enables, the display's lines) and

@@ -13,6 +13,8 @@ struct Display {
     LcdShadow shadow;
     bool vcom = false;
     uint32_t flipped_ms = 0;
+    ScreenData shown{};
+    bool drawn = false;
 
     // DISP is pulled low on the board: the glass is blank until this
     void start(char cs_port, int cs_pin, char disp_port, int disp_pin) {
@@ -23,6 +25,15 @@ struct Display {
         frame.clear();
         shadow.sent(frame, {0, lcd_height - 1});
         shadow.known = true;
+    }
+
+    // every tick: draws when what is to be seen has changed, and twice a second for the flip
+    void update(const ScreenData& data, uint32_t now_ms) {
+        const bool same = drawn && data.robot == shown.robot && data.remote == shown.remote && data.linked == shown.linked;
+        if (same && now_ms - flipped_ms < 500) return;
+        show(data, now_ms);
+        shown = data;
+        drawn = true;
     }
 
     void show(const ScreenData& data, uint32_t now_ms) {

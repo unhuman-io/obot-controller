@@ -158,16 +158,16 @@ jobs:
       run: |
         git config --global --add safe.directory '*'
         cmake --preset ${{ matrix.toolchain }} -DSTM32CUBE_WBA=$PWD/STM32CubeWBA
-        cmake --build --preset ${{ matrix.toolchain }} -t power_radio.elf -t power_remote.elf
+        cmake --build --preset ${{ matrix.toolchain }} -t power_radio.elf -t power_remote.elf -t power_radio_module.elf -t power_remote_module.elf -t power_remote_evb.elf
     - name: Archive obot3 power radio ${{ matrix.toolchain }}
       uses: actions/upload-artifact@main
       with:
         name: obot3 power radio ${{ matrix.toolchain }}
         path: |
-          build/${{ matrix.toolchain }}/obot3/power_radio.elf
-          build/${{ matrix.toolchain }}/obot3/power_radio.bin
-          build/${{ matrix.toolchain }}/obot3/power_remote.elf
-          build/${{ matrix.toolchain }}/obot3/power_remote.bin
+          build/${{ matrix.toolchain }}/obot3/power_radio*.elf
+          build/${{ matrix.toolchain }}/obot3/power_radio*.bin
+          build/${{ matrix.toolchain }}/obot3/power_remote*.elf
+          build/${{ matrix.toolchain }}/obot3/power_remote*.bin
 
   test-obot3-control:
     timeout-minutes: 5

@@ -1,5 +1,6 @@
 // What the radio firmware of the power board and of the remote need from the
-// processor and from the radio, as plain C functions. port.c implements them
+// processor (STM32WBA54, or the STM32WBA5MMG module: the same pins do the same
+// things on both) and from the radio, as plain C functions. port.c implements them
 // on ST's HAL and on ST's Bluetooth LE link layer; the applications (../radio,
 // ../remote) are C++ and see nothing of either.
 //
@@ -59,6 +60,15 @@ void port_dock_init(void);
 void port_dock_write(const uint8_t* data, size_t length);   // up to 64 bytes waiting; its own echo is thrown away
 void port_dock_poll(void);
 bool port_dock_read(uint8_t* byte);
+
+// ---- a console, in place of the dock's wire: USART1 both ways, PB12 out, PA8 in, 115200 baud --
+// For a board that has those two pins at a serial port (ST's B-WBA5M-WPAN, through the debug
+// probe's connector). Only in a build with POWER_WBA_CONSOLE, which switches on ST's log: its
+// own warnings come out there too. Nothing waits: what does not fit in the queue (4 K) is lost.
+// A character that comes in runs app_tick(). Nothing comes in while the processor is in Stop mode.
+void port_console_init(void);
+void port_console_write(const char* text, size_t length);
+bool port_console_read(char* c);
 
 // ---- radio ------------------------------------------------------------------------------
 void port_radio_address(uint8_t address[6]);            // this node's

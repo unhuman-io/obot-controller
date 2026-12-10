@@ -65,12 +65,12 @@ constexpr bool robot_is_on(RobotState state) {
     return state != RobotState::OFF && state != RobotState::CHARGING;
 }
 
-// How full a 15 cell pack is, from its voltage, in per cent: a rough figure
+// How full the pack is (10 lithium cells in series), from its voltage, in per cent: a rough figure
 // (a lithium pack's voltage says little in the middle and sags under load),
 // good for "half" and "nearly empty". 255 when there is no voltage to go by.
 constexpr uint8_t battery_percent(uint16_t battery_cv) {
-    constexpr int empty_cv = 4950, full_cv = 6230;      // 3.3 and 4.15 V a cell
-    if (battery_cv < 3000) return 255;
+    constexpr int empty_cv = 3300, full_cv = 4150;      // 3.3 and 4.15 V a cell
+    if (battery_cv < 2000) return 255;
     const int percent = (static_cast<int>(battery_cv) - empty_cv) * 100 / (full_cv - empty_cv);
     return static_cast<uint8_t>(percent < 0 ? 0 : percent > 100 ? 100
                                                                 : percent);
@@ -226,9 +226,11 @@ struct ControllerLogic {
 // module can pull the same line low by itself.
 inline constexpr uint32_t radio_timeout_ms = 300;       // the radio module reports 20 a second
 inline constexpr uint32_t settle_ms = 500;              // an eFuse told to switch on has this long to say "good"
-// The pack is 15 lithium cells in series (63 V full; the board's own over-voltage lock-out is at 64.8 V)
-inline constexpr uint16_t battery_low_cv = 4500, battery_low_clear_cv = 4700;       // 3.0 V a cell
-inline constexpr uint16_t battery_high_cv = 6350, battery_high_clear_cv = 6300;
+// The pack is 10 lithium cells in series: 32 V at its output when empty, 42 V full (obot-cad
+// electronics/README.md section 19). The board's own over-voltage lock-out is at 49.3 V (47.3 at
+// the least) and lets go again at 45.3 V.
+inline constexpr uint16_t battery_low_cv = 3200, battery_low_clear_cv = 3350;       // 3.2 V a cell
+inline constexpr uint16_t battery_high_cv = 4250, battery_high_clear_cv = 4200;
 
 struct MainInputs {
     uint32_t now_ms = 0;

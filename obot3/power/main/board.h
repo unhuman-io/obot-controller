@@ -95,9 +95,9 @@ inline constexpr auto power_adc_init = []() consteval {
 // 12 bits of 3.0 V behind 2.2 M / 100 k, in V / 100
 inline constexpr uint16_t power_bus_cv(uint32_t code) { return static_cast<uint16_t>(code * 300 * 23 / 4095); }
 
-// The power monitors on I2C2: battery (3 mOhm, the shunt of the bus eFuse),
+// The power monitors on I2C2: battery (2 mOhm, the shunt of the bus eFuse: its limit of 27.5 A is 55 mV),
 // 12 V output (2 mOhm), 5 V output (5 mOhm)
-inline constexpr ina228::Monitor power_monitors[] = {{0x40, 3000, false}, {0x41, 2000, true}, {0x44, 5000, true}};
+inline constexpr ina228::Monitor power_monitors[] = {{0x40, 2000, false}, {0x41, 2000, true}, {0x44, 5000, true}};
 
 // On the CAN bus this is an obot node like the motor controllers: it answers
 // the enum request and sends its status, ten a second without being asked.

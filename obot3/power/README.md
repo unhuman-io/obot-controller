@@ -182,9 +182,12 @@ Assumed, to be checked on the first board:
   switched off; the two UARTs run from the 16 MHz internal oscillator, assumed to stay on then.
 - **Sleep current** has not been measured, nor the 30 ms a second of listening against the
   0.1 mA the board's standby supply was planned for.
-- **INA228**: register meanings from the datasheet; ranges 163.84 mV (battery, 3 mOhm) and
-  40.96 mV (outputs).
-- **The pack**: limits are for 15 cells (45.0 V low, 63.5 V high); the per cent is from voltage.
+- **INA228**: register meanings from the datasheet; ranges 163.84 mV (battery, 2 mOhm: the bus
+  eFuse's limit of 27.5 A is 55 mV) and 40.96 mV (outputs).
+- **The pack** is 10 cells, 32 to 42 V (obot-cad `electronics/README.md` section 19). The bus is
+  off below 32.0 V (on again at 33.5 V) and above 42.5 V (on again at 42.0 V); the per cent is
+  from the voltage alone, 33.0 V empty to 41.5 V full. Whether 32.0 V is above where the pack
+  switches itself off, and what the motors' load does to its voltage, is not known.
 - **STM32G564**: the independent watchdog is assumed to start its own 32 kHz oscillator, as on
   other STM32. ADC clock 17.5 MHz (its limit was not looked up). No serial number in the enum.
 

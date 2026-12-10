@@ -231,10 +231,10 @@ static void test_controller() {
     c.press(&ControllerInputs::power_button, 100);
     CHECK(c.out.status.state == RobotState::STARTING && c.out.converters_on && c.out.bus_kill);
     c.in.main_fresh = true;
-    c.in.main = {.bus_on = false, .computer_on = true, .battery_cv = 5400, .battery_ca = 30, .bus_cv = 0};
+    c.in.main = {.bus_on = false, .computer_on = true, .battery_cv = 3800, .battery_ca = 30, .bus_cv = 0};
     c.step(50);
     CHECK(c.out.status.state == RobotState::STOPPED && c.out.bus_kill && c.out.report.computer_on && !c.out.report.allow_bus);
-    CHECK(c.out.status.battery_cv == 5400 && c.out.status.computer_on && !c.out.status.remote_linked);
+    CHECK(c.out.status.battery_cv == 3800 && c.out.status.computer_on && !c.out.status.remote_linked);
 
     // the remote comes, its button out: the bus may come on, the robot is paused
     c.in.remote_fresh = true;
@@ -449,7 +449,7 @@ static void test_remote() {
 
 static void test_main_controller() {
     MainLogic logic;
-    MainInputs in{.now_ms = 1000, .radio_fresh = true, .radio = {.allow_bus = false, .computer_on = true}, .monitors_ok = true, .battery_cv = 5400, .battery_ca = 100, .outputs_good = false};
+    MainInputs in{.now_ms = 1000, .radio_fresh = true, .radio = {.allow_bus = false, .computer_on = true}, .monitors_ok = true, .battery_cv = 3800, .battery_ca = 100, .outputs_good = false};
     MainOutputs out = logic.update(in);
     CHECK(!out.bus_enable && out.output12_on && out.report.faults == 0 && out.report.computer_on);
     in.now_ms += settle_ms + 10;                // the output never said good
@@ -477,16 +477,20 @@ static void test_main_controller() {
     CHECK(out.bus_enable && out.report.faults == 0);
 
     // the battery too low, with room between off and on again
-    in.battery_cv = 4490;
+    in.battery_cv = 3190;
     out = logic.update(in);
     CHECK(!out.bus_enable && out.report.faults == fault::BATTERY_LOW);
-    in.battery_cv = 4600;
+    in.battery_cv = 3300;
     CHECK(!logic.update(in).bus_enable);
-    in.battery_cv = 4710;
+    in.battery_cv = 3360;
     CHECK(logic.update(in).bus_enable);
-    in.battery_cv = 6400;
+    in.battery_cv = 4260;
     CHECK(!logic.update(in).bus_enable && logic.update(in).report.faults == fault::BATTERY_HIGH);
-    in.battery_cv = 5400;
+    in.battery_cv = 4210;           // a full pack on the charger: still too high
+    CHECK(!logic.update(in).bus_enable);
+    in.battery_cv = 4190;
+    CHECK(logic.update(in).bus_enable);
+    in.battery_cv = 3800;
     CHECK(logic.update(in).bus_enable);
     // a monitor that does not answer: said, and the limits keep what they knew
     in.monitors_ok = false;
@@ -494,23 +498,23 @@ static void test_main_controller() {
     out = logic.update(in);
     CHECK(out.bus_enable && out.report.faults == fault::MONITOR);
 
-    // energy: 54 V x 10 A for an hour is 540 Wh
+    // energy: 38 V x 10 A for an hour is 380 Wh
     MainLogic meter;
-    MainInputs load{.now_ms = 0, .monitors_ok = true, .battery_cv = 5400, .battery_ca = 1000};
+    MainInputs load{.now_ms = 0, .monitors_ok = true, .battery_cv = 3800, .battery_ca = 1000};
     meter.update(load);
     for (int k = 0; k < 3600 * 20; k++) {
         load.now_ms += 50;
         out = meter.update(load);
     }
-    CHECK(out.report.energy_mwh == 540'000);
-    CHECK(battery_percent(6300) == 100 && battery_percent(4950) == 0 && battery_percent(5590) == 50 && battery_percent(0) == 255);
+    CHECK(out.report.energy_mwh == 380'000);
+    CHECK(battery_percent(4200) == 100 && battery_percent(3300) == 0 && battery_percent(3200) == 0 && battery_percent(3725) == 50 && battery_percent(0) == 255);
 
     // the power monitor's registers
-    constexpr ina228::Monitor battery{0x40, 3000, false}, output{0x41, 2000, true};
-    const uint8_t volts[3] = {0x43, 0x80, 0x00};                    // 0x43800 steps of 195.3125 uV = 54.0 V
-    CHECK(ina228::bus_mv(volts) == 54000);
+    constexpr ina228::Monitor battery{0x40, 2000, false}, output{0x41, 2000, true};
+    const uint8_t volts[3] = {0x2F, 0x80, 0x00};                    // 0x2F800 steps of 195.3125 uV = 38.0 V
+    CHECK(ina228::bus_mv(volts) == 38000);
     const uint8_t plus[3] = {0x17, 0x70, 0x00}, minus[3] = {0xE8, 0x90, 0x00};      // +-0x17700 steps of 312.5 nV = +-30 mV
-    CHECK(ina228::current_ma(battery, plus) == 10000 && ina228::current_ma(battery, minus) == -10000);
+    CHECK(ina228::current_ma(battery, plus) == 15000 && ina228::current_ma(battery, minus) == -15000);
     const uint8_t small[3] = {0x1F, 0x40, 0x00};                    // 0x1F400 steps of 78.125 nV = 10 mV across 2 mOhm
     CHECK(ina228::current_ma(output, small) == 5000 && ina228::config(output) == 0x10 && ina228::config(battery) == 0);
 }
@@ -603,7 +607,7 @@ static void save(const Frame& frame, const std::string& path) {
 }
 
 static void test_screens(const char* directory) {
-    const RobotStatus running{.state = RobotState::RUNNING, .bus_on = true, .computer_on = true, .remote_linked = true, .battery_cv = 5423, .battery_ca = 314, .bus_cv = 5410, .battery_percent = 70};
+    const RobotStatus running{.state = RobotState::RUNNING, .bus_on = true, .computer_on = true, .remote_linked = true, .battery_cv = 3895, .battery_ca = 314, .bus_cv = 3880, .battery_percent = 70};
     RobotStatus stopped = running, faulted = running, off{};
     stopped.state = RobotState::STOPPED;
     stopped.bus_on = false;
@@ -611,7 +615,7 @@ static void test_screens(const char* directory) {
     faulted.state = RobotState::FAULT;
     faulted.faults = fault::BATTERY_LOW;
     faulted.bus_on = false;
-    faulted.battery_cv = 3890;
+    faulted.battery_cv = 3150;
     const RemoteStatus remote{.stop = StopSwitch::RUN, .cell_level = 4, .cell_mv = 3900};
     RemoteStatus in = remote, charging = remote;
     in.stop = StopSwitch::STOP;
@@ -626,7 +630,7 @@ static void test_screens(const char* directory) {
         {"remote_no_link", {off, remote, false, true}},
         {"remote_fault", {faulted, remote, true, true}},
         {"board_running", {running, remote, true, false}},
-        {"board_off_charging", {RobotStatus{.state = RobotState::CHARGING, .battery_cv = 5380, .battery_ca = 12}, charging, true, false}},
+        {"board_off_charging", {RobotStatus{.state = RobotState::CHARGING, .battery_cv = 3880, .battery_ca = 12}, charging, true, false}},
         {"board_no_remote", {stopped, RemoteStatus{}, false, false}},
     };
     Frame frame;

@@ -224,6 +224,23 @@ struct Controller {
     }
 };
 
+// Two frames with every byte written out: tools/robot_end.py (the robot's end on a PC, in Python)
+// makes the same two in its self-test, so the two cannot come apart unnoticed
+static void test_golden_frames() {
+    uint8_t key_bytes[16], expected[32], frame[32];
+    bytes("2b7e151628aed2a6abf7158809cf4f3c", key_bytes);
+    Aes128 key;
+    key.set_key(key_bytes);
+    const RobotStatus robot{.state = RobotState::RUNNING, .faults = fault::MONITOR, .bus_on = true, .computer_on = true, .remote_linked = true, .battery_cv = 3895, .battery_ca = -314, .bus_cv = 3880, .battery_percent = 70};
+    make_status_frame(key, 0x12345678, robot, frame);
+    bytes("78563412041007370fc6fe280f46bee8e003", expected);
+    CHECK(std::memcmp(frame, expected, status_frame_size) == 0);
+    const RemoteStatus remote{.stop = StopSwitch::RUN, .pause_presses = 3, .power_request = true, .cell_level = 4, .cell_mv = 3900};
+    make_heartbeat(key, 0x12345678, 7, remote, frame);
+    bytes("070000000003443c0f6cb6d5b32bf6254c", expected);
+    CHECK(std::memcmp(frame, expected, heartbeat_size) == 0);
+}
+
 static void test_controller() {
     Controller c;
     c.in.now_ms = 0xFFFFF000;                   // the time wraps in the middle of this
@@ -786,6 +803,7 @@ int main(int argc, char** argv) {
     test_aes();
     test_display();
     test_messages();
+    test_golden_frames();
     test_controller();
     test_remote();
     test_main_controller();

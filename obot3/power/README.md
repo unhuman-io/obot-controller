@@ -81,6 +81,7 @@ time while it is off; the remote all the time until it hears the robot and then 
                 wba.cmake; overlay/: two of ST's configuration headers, extended
     radio/      power_radio: board.h (its boards), radio_app.cpp
     remote/     power_remote: board.h (its boards), remote_app.cpp
+    tools/      robot_end.py: the robot's end of the radio link on a Linux computer, for the bench
 
 ### ST's code and ours on the radio processors
 
@@ -154,9 +155,37 @@ the flash and the sleep are the same code as on the remote.
   the same port. The builds for our boards give the debug pins up to save current: a probe gets
   in with the reset line ("connect under reset").
 
-Not there yet: something to be the robot's end on a second card or a PC, so until a power board
-exists the card can show that the program starts, the buttons and the record work and the radio
-sends, but not a link.
+### The robot's end on a Linux computer (`tools/robot_end.py`)
+
+Until there is a power board, a computer with Bluetooth LE can be the robot's end of the link:
+it says the status frame ten times a second, listens for the heartbeat, and prints what the
+remote says and what the robot would do. It needs Python 3.6 or newer and nothing else, and root
+(it gives the adapter HCI commands on a raw socket, next to whatever else uses the adapter).
+
+    sudo obot3/power/tools/robot_end.py
+    this end: hci0, 00:11:22:33:44:55
+    at the remote's console:   pair 00:11:22:33:44:55 3f0c...      <- type this line at the card
+    listening
+        0.01  remote: not heard  ->  robot STOP
+       12.40  remote: button OUT, pause presses 0, cell 3900 mV (level 4), -48 dBm  ->  robot PAUSE
+       15.02  remote: button OUT, pause presses 1, cell 3900 mV (level 4), -47 dBm  ->  robot RUN
+
+(The last two lines are what is expected, not something seen: no card has been on the air yet.)
+After `pair`, press B2 once: the card listens for 30 s after a press, hears the computer and
+stays awake. Then B2 toggles PAUSE and RUN, `s` at the card's console is the red button, and
+stopping the program is the robot going out of range. `--key` takes the key of an earlier run,
+so the card need not be paired again; `--listen 10` only listens and shows who sends our kind of
+advertisement, which is the check for a card that runs `beacon`.
+
+Its rules are the board's (`ControllerLogic`), the part of them that needs no board: the red
+button out is PAUSE, a press toggles, the button in or silence for 300 ms is STOP, a new session
+number after a second of silence. It is always "on": PAUSE held is shown and nothing more.
+The frames are the same bytes as the firmware's: both tests make the same two and compare them
+with the same hex strings.
+
+Tried on the AGX Orin (Realtek RTL8822CE, Bluetooth 5.1, kernel 6.8): it advertises, hears the
+neighbourhood's advertisements at the same time, and stops cleanly. The Jetson Nano r1 has an
+Intel adapter with Bluetooth LE as well (not tried: it was off); tv has no Bluetooth.
 
 ## Building
 
@@ -177,10 +206,11 @@ allows their use on ST's processors. See `wba/wba.cmake` for exactly what is tak
 
     obot3/power/test/run.sh                             # the tests; a second argument: a directory for pictures of the screens
 
-The tests are two programs. `test_power.cpp` is the logic, the messages, the screens. `test_boards.cpp`
-starts each board class of the radio programs with variables in place of the processor's
-registers and compares every pin, the wake-up lines and the ports' settings with a second list
-written from obot-cad's design files.
+The tests are two programs and a script. `test_power.cpp` is the logic, the messages, the
+screens. `test_boards.cpp` starts each board class of the radio programs with variables in place
+of the processor's registers and compares every pin, the wake-up lines and the ports' settings
+with a second list written from obot-cad's design files. `tools/robot_end.py --self-test` is
+the Python end's frames and rules.
 
 ## On the CAN bus
 

@@ -26,3 +26,6 @@ for module in gpio uart spi; do
 done
 $cxx $flags -I "$power/test/fake" -I "$power/wba" "$power/test/test_boards.cpp" $objects -o test_boards
 ./test_boards
+
+# The robot's end in Python, for the bench: the same frames, byte for byte
+python3 "$power/tools/robot_end.py" --self-test

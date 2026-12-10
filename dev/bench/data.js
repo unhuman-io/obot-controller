@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796920480762,
+  "lastUpdate": 1796920754951,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -179143,6 +179143,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1042.581299,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "bbe18c998ddcb02bd6b0ca164a49501562b82826",
+          "message": "power: the robot's end of the remote's radio link on a Linux computer (tools/robot_end.py)\n\nFor trying the remote's program on the bench card (power_remote_evb) before\nthere is a power board: a computer with Bluetooth LE says the status frame\nand listens for the heartbeat, with the board's rules for what the heartbeat\nmeans (red button out: PAUSE; a press of PAUSE toggles PAUSE and RUN; button\nin or 300 ms of silence: STOP; a new session after a second of silence), and\nprints a line when something changes. It prints the \"pair\" line to type at\nthe card's console.\n\nPython 3.6 or newer and nothing else: AES-128 and CMAC are in the file, the\nadapter is driven by HCI commands on a raw socket (the older advertising and\nscanning commands, the extended ones where the adapter refuses those).\n\nThe frames are tied to the firmware's: test_power.cpp and the script's\nself-test make the same two frames and compare them with the same bytes; the\nself-test also plays a remote against the rules. run.sh runs it.\n\nTried on the AGX Orin (RTL8822CE, kernel 6.8): advertises and scans at the\nsame time, stops cleanly. Not tried against a card: none has been flashed.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F",
+          "timestamp": "2026-12-10T08:25:57-08:00",
+          "tree_id": "6539129211383200da36ff3174760e9d500d0772",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/bbe18c998ddcb02bd6b0ca164a49501562b82826"
+        },
+        "date": 1796920753852,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles_llvm",
+            "value": 805,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles_llvm",
+            "value": 2750,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles_llvm",
+            "value": 2755.25,
+            "unit": "cycles",
+            "extra": "2741 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles_llvm",
+            "value": 808.323,
+            "unit": "cycles",
+            "extra": "808 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size_llvm",
+            "value": 170172,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size_llvm",
+            "value": 6924,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size_llvm",
+            "value": 172656,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size_llvm",
+            "value": 6520,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size_llvm",
+            "value": 87516,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used_llvm",
+            "value": 2538,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used_llvm",
+            "value": 6450,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used_llvm",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime_llvm",
+            "value": 34481853,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1149.512939,
             "unit": "Hz",
             "extra": "0 times"
           }

@@ -56,6 +56,13 @@ void port_tick_period(uint32_t ms) {
     UTIL_TIMER_StartWithPeriod(&tick_timer, ms);
 }
 
+// The bootloader's flag is the first word of the RAM, which the linker script keeps free
+void port_enter_bootloader(void) {
+    __disable_irq();
+    *(volatile uint32_t*)0x20000000UL = 0xB007UL;
+    NVIC_SystemReset();
+}
+
 void port_allow_stop(bool allow) {
     UTIL_LPM_SetMaxMode(1U << CFG_LPM_APP, allow ? UTIL_LPM_MAX_MODE : UTIL_LPM_SLEEP_MODE);
 }

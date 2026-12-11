@@ -49,6 +49,10 @@ inline bool fake_irq_enabled[80];
 inline void NVIC_SetPriority(IRQn_Type irq, uint32_t priority) { fake_irq_priority[irq] = static_cast<uint8_t>(priority); }
 inline void NVIC_EnableIRQ(IRQn_Type irq) { fake_irq_enabled[irq] = true; }
 inline void NVIC_DisableIRQ(IRQn_Type irq) { fake_irq_enabled[irq] = false; }
+inline uint32_t fake_primask;
+inline uint32_t __get_PRIMASK() { return fake_primask; }
+inline void __set_PRIMASK(uint32_t value) { fake_primask = value; }
+inline void __disable_irq() { fake_primask = 1; }
 
 #define RCC_CR_HSION             (1u << 8)
 #define RCC_AHB2ENR_GPIOAEN      (1u << 0)
@@ -66,6 +70,7 @@ inline void NVIC_DisableIRQ(IRQn_Type irq) { fake_irq_enabled[irq] = false; }
 #define USART_CR1_RE             (1u << 2)
 #define USART_CR1_TE             (1u << 3)
 #define USART_CR1_RXNEIE_RXFNEIE (1u << 5)
+#define USART_CR1_TXEIE_TXFNFIE  (1u << 7)
 #define USART_CR1_FIFOEN         (1u << 29)
 #define USART_CR3_HDSEL          (1u << 3)
 #define USART_ISR_PE             (1u << 0)
@@ -73,6 +78,7 @@ inline void NVIC_DisableIRQ(IRQn_Type irq) { fake_irq_enabled[irq] = false; }
 #define USART_ISR_NE             (1u << 2)
 #define USART_ISR_ORE            (1u << 3)
 #define USART_ISR_RXNE_RXFNE     (1u << 5)
+#define USART_ISR_TC             (1u << 6)
 #define USART_ISR_TXE_TXFNF      (1u << 7)
 
 #define SPI_CR1_SPE              (1u << 0)

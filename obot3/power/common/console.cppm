@@ -115,6 +115,7 @@ enum class ConsoleKind : uint8_t {
     UNPAIR,
     BEACON,      // the heartbeat on the air without a robot, and off again
     SLEEP,       // Stop mode when there is nothing to do, and not
+    BOOT,        // into the bootloader, for a new program
     UNKNOWN,
 };
 
@@ -135,7 +136,8 @@ inline constexpr std::string_view console_help =
     "  pair <address> <key>  the robot to talk to: its radio address, the key (32 hex digits)\r\n"
     "  unpair\r\n"
     "  beacon                the heartbeat on the air without a robot (session 0), and off\r\n"
-    "  sleep                 Stop mode while idle, and not (the console is deaf while asleep: B2 wakes)\r\n";
+    "  sleep                 Stop mode while idle, and not (the console is deaf while asleep: B2 wakes)\r\n"
+    "  boot                  into the bootloader, for a new program (scripts/load_can.py --serial)\r\n";
 
 namespace console_detail {
 constexpr int hex_digit(char c) {
@@ -177,7 +179,7 @@ constexpr ConsoleCommand parse_console(std::string_view line) {
         std::string_view name;
         ConsoleKind kind;
     };
-    constexpr Plain plain[] = {{"?", ConsoleKind::HELP}, {"help", ConsoleKind::HELP}, {"i", ConsoleKind::INFO}, {"s", ConsoleKind::STOP}, {"w", ConsoleKind::WIRING}, {"p", ConsoleKind::PAUSE}, {"h", ConsoleKind::HOLD}, {"d", ConsoleKind::DOCK}, {"unpair", ConsoleKind::UNPAIR}, {"beacon", ConsoleKind::BEACON}, {"sleep", ConsoleKind::SLEEP}};
+    constexpr Plain plain[] = {{"?", ConsoleKind::HELP}, {"help", ConsoleKind::HELP}, {"i", ConsoleKind::INFO}, {"s", ConsoleKind::STOP}, {"w", ConsoleKind::WIRING}, {"p", ConsoleKind::PAUSE}, {"h", ConsoleKind::HOLD}, {"d", ConsoleKind::DOCK}, {"unpair", ConsoleKind::UNPAIR}, {"beacon", ConsoleKind::BEACON}, {"sleep", ConsoleKind::SLEEP}, {"boot", ConsoleKind::BOOT}};
     for (const Plain& p : plain) {
         if (name == p.name) {
             if (nothing_more()) command.kind = p.kind;

@@ -34,6 +34,15 @@ void uart_interrupt_enable(IRQn_Type irq, uint32_t priority) {
     NVIC_EnableIRQ(irq);
 }
 
+// Asks for the interrupt that says there is room to send. The port's handler takes it away
+// again, so the change of the register is made with interrupts held off.
+void uart_transmit_interrupt_enable(USART_TypeDef* regs) {
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    regs->CR1 = regs->CR1 | USART_CR1_TXEIE_TXFNFIE;
+    __set_PRIMASK(primask);
+}
+
 template <const UARTInit u>
 inline USART_TypeDef* uart_regs() {
     return u.port == UARTPort::LPUART_1 ? LPUART1 : USART1;
@@ -102,31 +111,68 @@ inline void uart_write(const uint8_t* data, std::size_t length) {
 }
 
 // A one wire port (UARTInit one_wire) shared by two ends that take turns, as
-// the dock's data contact. Nothing here waits: what is written goes out a few
-// bytes at each poll(), and the port's own echo is thrown away on the way in.
-// At 2400 baud a byte takes 4 ms, so with two bytes a poll() and a poll()
-// every 20 ms or faster neither this end's fifo (8 bytes) nor the other's fills.
+// the dock's data contact. Nothing here waits, and the port's own echo is
+// thrown away on the way in. Two ways to run it:
+//
+// - with the port's interrupt (UARTInit receive_interrupt, and interrupt() as
+//   the port's handler): bytes go out and come in as fast as the wire takes
+//   them, into and out of the two queues. What an application uses: its loop
+//   comes round every few ms, and a byte takes 87 us at 115200 baud.
+// - without: what is written goes out a few bytes at each poll(), and read()
+//   takes from the port's fifo of 8 bytes. For a loop that does nothing else,
+//   as a bootloader's.
 template <const UARTInit u, std::size_t size = 64>
 struct OneWire {
-    ByteQueue<size> waiting;
-    uint32_t echo = 0;
+    ByteQueue<size> waiting, received;
+    volatile uint32_t echo = 0;
 
     void write(const uint8_t* data, std::size_t length) {
         for (std::size_t k = 0; k < length && waiting.put(data[k]); k++) {}
+        if constexpr (u.receive_interrupt) uart_transmit_interrupt_enable(uart_regs<u>());
     }
     void poll() {
-        uint8_t byte;
-        for (int k = 0; k < 2 && uart_writable<u>() && waiting.get(byte); k++) {
-            uart_regs<u>()->TDR = byte;
-            echo++;
-        }
+        if constexpr (!u.receive_interrupt) send(2);
     }
     bool read(uint8_t& byte) {
-        while (uart_read<u>(byte)) {
-            if (echo == 0) return true;
-            echo--;         // what we sent ourselves
+        if constexpr (u.receive_interrupt) {
+            return received.get(byte);
+        } else {
+            while (uart_read<u>(byte)) {
+                if (echo == 0) return true;
+                echo = echo - 1;        // what we sent ourselves
+            }
+            return false;
         }
-        return false;
+    }
+    // everything written has gone out on the wire
+    bool idle() const { return waiting.empty() && (uart_regs<u>()->ISR & USART_ISR_TC) != 0; }
+
+    // the port's interrupt handler
+    void interrupt() {
+        uint8_t byte;
+        while (uart_read<u>(byte)) {
+            if (echo == 0) {
+                received.put(byte);
+            } else {
+                echo = echo - 1;
+            }
+        }
+        send(8);
+        if (waiting.empty()) uart_regs<u>()->CR1 = uart_regs<u>()->CR1 & ~USART_CR1_TXEIE_TXFNFIE;
+    }
+
+    void send(int most) {
+        uint8_t byte;
+        for (int k = 0; k < most && uart_writable<u>() && waiting.get(byte); k++) {
+            uart_regs<u>()->TDR = byte;
+            echo = echo + 1;
+        }
     }
 };
+
+// All that was written to a port has left it (a reset would cut it off). Gives up after a while.
+template <const UARTInit u>
+inline void uart_flush() {
+    for (uint32_t tries = 0; !(uart_regs<u>()->ISR & USART_ISR_TC) && tries < 2'000'000; tries = tries + 1) {}
+}
 }

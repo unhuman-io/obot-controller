@@ -35,6 +35,8 @@ void port_tick_period(uint32_t ms);
 // false: the processor's clocks stay on between events (UART, SPI and ADC in use: some mA).
 // true: Stop mode between events (tens of uA with the radio's own sleep).
 void port_allow_stop(bool allow);
+// A reset into the bootloader (../boot/boot.cpp), which then waits for a program. Does not return.
+void port_enter_bootloader(void);
 uint32_t port_random(void);
 
 // ---- analog: millivolts at PA1 (ADC4 channel 8), 3.0 V full scale. The pin is analog

@@ -31,6 +31,8 @@
 #include <type_traits>
 #include "port.h"
 #include "../wba/display.h"
+#include "../../bootloader/bootloader_relay.h"
+#include "../../bootloader/bootloader_serial.h"
 import power.messages;
 import power.logic;
 import power.dock;
@@ -95,10 +97,11 @@ struct RemoteWba54 {
     static constexpr Pin dock_data{'B', 12};                            // USART1's TX pin
     static constexpr Pin cell{'A', 1};                                  // ADC4 channel 8, behind 1 M / 1 M
 
-    static constexpr UARTInit dock_port{.port = UARTPort::USART_1, .baud = 2400, .one_wire = true};
+    // (115200 baud, with its interrupt: the dock also carries this remote's program to its bootloader)
+    static constexpr UARTInit dock_port{.port = UARTPort::USART_1, .baud = 115'200, .one_wire = true, .receive_interrupt = true};
 
     Display display;
-    OneWire<dock_port> dock_wire;
+    OneWire<dock_port, 256> dock_wire;
     LinkReceiver from_dock;
     DockRemote dock;
     uint32_t hello_ms = 0;
@@ -139,6 +142,20 @@ struct RemoteWba54 {
         dock_wire.poll();
         while (dock_wire.read(byte)) {
             if (!from_dock.put(byte)) continue;
+            if (from_dock.kind() == BOOTLOADER_SERIAL_REQUEST) {        // for the bootloader: there is nobody behind a remote
+                uint8_t request[sizeof(BootloaderRequest)];
+                for (std::size_t k = 0; k < from_dock.length(); k++) request[k] = from_dock.payload()[k];
+                BootloaderReply reply;
+                bool enter;
+                if (bootloader_application(request, from_dock.length(), true, reply, enter) != BootloaderFor::HERE) continue;
+                dock_wire.write(frame, bootloader_serial_frame(BOOTLOADER_SERIAL_REPLY, reinterpret_cast<const uint8_t*>(&reply),
+                                                               bootloader_reply_size(reply.length), frame));
+                if (enter) {
+                    for (uint32_t tries = 0; !dock_wire.idle() && tries < 2'000'000; tries = tries + 1) {}      // the reply goes out first
+                    port_enter_bootloader();
+                }
+                continue;
+            }
             bool changed;
             const std::size_t length = dock.receive(from_dock.kind(), from_dock.payload(), from_dock.length(), state.address, *state.pairing, changed, frame);
             if (changed) state.pairing_changed();
@@ -202,6 +219,7 @@ struct RemoteEvb : RemoteWba54 {
     bool beacon_on = false, sleep_on = false;
 
     ConsoleLine line;
+    uint32_t boot_ms = 0;           // the "boot" command, when
     bool reported = false;
     RemoteStatus said{};
     RobotStatus robot{};
@@ -230,6 +248,8 @@ struct RemoteEvb : RemoteWba54 {
 
     void service(const RemoteState& state) {
         char c;
+        // (a moment after the command, so that what was said about it is out)
+        if (boot_ms != 0 && state.now_ms - boot_ms > 200) port_enter_bootloader();
         while (port_console_read(&c)) {
             const std::string_view echo = line.put(c);
             port_console_write(echo.data(), echo.size());
@@ -298,6 +318,10 @@ struct RemoteEvb : RemoteWba54 {
             case ConsoleKind::SLEEP:
                 sleep_on = !sleep_on;
                 text << (sleep_on ? "sleep on: Stop mode once the radio is off (B2 wakes, and the console with it for 30 s)\r\n" : "sleep off\r\n");
+                break;
+            case ConsoleKind::BOOT:
+                text << "into the bootloader: LD1 blinks, and this port takes a program (scripts/load_can.py --serial)\r\n";
+                boot_ms = state.now_ms | 1;
                 break;
             case ConsoleKind::UNKNOWN:
                 text << "? for the commands\r\n";

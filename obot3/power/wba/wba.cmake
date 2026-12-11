@@ -10,6 +10,9 @@
 #   power_radio_module, power_remote_module    the same boards with the module (not built)
 #   power_remote_evb                           the remote's program on B-WBA5M-WPAN, with a console
 #
+# Each is linked to start at 0x08004000, behind its bootloader (../boot/boot.cpp): <name>_boot is
+# that, and <name>_full the two in one image for a blank processor.
+#
 # Which board a program is for is a class of ../radio/board.h or ../remote/board.h.
 #
 # Nothing of ST's is copied into this repository. Their example BLE_BeaconHCI (the Bluetooth LE
@@ -185,8 +188,12 @@ function(power_wba_platform name device)
     endif()
     set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 endfunction()
+# (ST's interrupt file has a handler for USART1, for its log. Where there is no log that port is the
+# dock's and the handler ours: ST's gets a name that nothing calls, and is left out by the linker.)
 power_wba_platform(power_wba54 STM32WBA54xx)
 power_wba_platform(power_wba5mmg STM32WBA5Mxx)
+target_compile_definitions(power_wba54 PRIVATE USART1_IRQHandler=st_log_usart1_handler)
+target_compile_definitions(power_wba5mmg PRIVATE USART1_IRQHandler=st_log_usart1_handler)
 power_wba_platform(power_wba5mmg_console STM32WBA5Mxx POWER_WBA_CONSOLE)
 
 # (ST's sysmem.c gets NULL and ptrdiff_t through gcc's errno.h; other C libraries' do not bring them)
@@ -202,7 +209,45 @@ string(REPLACE "_estack = ORIGIN(RAM) + LENGTH(RAM);" "" power_wba_ld "${power_w
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     string(REPLACE "(READONLY)" "" power_wba_ld "${power_wba_ld}")
 endif()
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld "${power_wba_ld}\n_estack = ORIGIN(RAM) + LENGTH(RAM);\n")
+# The programs are loaded behind the bootloader (../boot/boot.cpp): the flash from 0x08004000, and
+# the first 16 bytes of the RAM left to the flag that sends the bootloader to work.
+string(REGEX REPLACE "FLASH[ ]+\\(rx\\)[ ]+: ORIGIN = 0x08000000,[ ]+LENGTH = \\(1024K - 16K\\)"
+    "FLASH (rx) : ORIGIN = 0x08004000, LENGTH = (1024K - 16K - 16K)" power_wba_ld_moved "${power_wba_ld}")
+string(REGEX REPLACE "RAM[ ]+\\(xrw\\)[ ]+: ORIGIN = 0x20000000,[ ]+LENGTH = 128K"
+    "RAM (xrw) : ORIGIN = 0x20000010, LENGTH = (128K - 16)" power_wba_ld_moved "${power_wba_ld_moved}")
+string(FIND "${power_wba_ld_moved}" "ORIGIN = 0x08004000" power_wba_flash_moved)
+string(FIND "${power_wba_ld_moved}" "ORIGIN = 0x20000010" power_wba_ram_moved)
+if(power_wba_flash_moved EQUAL -1 OR power_wba_ram_moved EQUAL -1)
+    message(FATAL_ERROR "obot3 power: ST's linker script is not as expected: the programs could not be moved behind the bootloader")
+endif()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld "${power_wba_ld_moved}\n_estack = ORIGIN(RAM) + LENGTH(RAM);\n")
+
+set(POWER_WBA_MODULES
+    ${POWER_DIR}/common/frame.cppm ${POWER_DIR}/common/font.cppm ${POWER_DIR}/common/screen.cppm ${POWER_DIR}/common/aes.cppm
+    ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm ${POWER_DIR}/common/console.cppm
+    ${POWER_DIR}/common/queue.cppm ${POWER_DIR}/common/store.cppm
+    ${POWER_DIR}/wba/gpio.cppm ${POWER_DIR}/wba/uart.cppm ${POWER_DIR}/wba/spi.cppm ${POWER_DIR}/wba/flash.cppm)
+set(POWER_WBA_CXX_OPTIONS -fno-use-cxa-atexit -fno-threadsafe-statics -fno-exceptions -fno-rtti -fno-unwind-tables)
+
+# add_power_wba_boot(<name> <STM32WBA54xx | STM32WBA5Mxx> <board definition>): the bootloader for a board
+# (../boot/boot.cpp), <name>.bin for the first 16 K of the flash. Nothing of ST's but its register
+# headers, so none of the definitions that bring in the HAL.
+function(add_power_wba_boot name device board)
+    set(tgt ${name}.elf)
+    add_executable(${tgt} ${POWER_DIR}/boot/boot.cpp)
+    target_link_libraries(${tgt} PRIVATE arch_cortex_m33f)
+    target_compile_definitions(${tgt} PRIVATE ${device} ${board})
+    target_include_directories(${tgt} PRIVATE ${POWER_DIR}/wba ${WBA}/Drivers/CMSIS/Device/ST/STM32WBAxx/Include ${WBA}/Drivers/CMSIS/Include)
+    target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${POWER_DIR} FILES ${POWER_WBA_MODULES})
+    target_compile_options(${tgt} PRIVATE -Os -fno-lto ${POWER_WBA_CXX_OPTIONS})
+    set_target_properties(${tgt} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    target_link_options(${tgt} PRIVATE -fno-lto -nostartfiles -T${POWER_DIR}/boot/boot.ld
+        $<$<CXX_COMPILER_ID:GNU>:-Wl,--no-warn-rwx-segments>
+        "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${name}.map")
+    set_property(TARGET ${tgt} APPEND PROPERTY LINK_DEPENDS ${POWER_DIR}/boot/boot.ld)
+    add_custom_command(TARGET ${tgt} POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${tgt}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+endfunction()
 
 # add_power_wba_target(<name> <platform library> <application source> [definitions...])
 function(add_power_wba_target name platform source)
@@ -213,12 +258,8 @@ function(add_power_wba_target name platform source)
     target_link_libraries(${tgt} PRIVATE ${platform} -Wl,--start-group
         ${WBA_WPAN}/link_layer/ll_cmd_lib/lib/LinkLayer_BLE_Basic_V3_0.a
         ${WBA_WPAN}/ble/stack/lib/stm32wba_ble_stack_llo.a -Wl,--end-group)
-    target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${POWER_DIR} FILES
-        ${POWER_DIR}/common/frame.cppm ${POWER_DIR}/common/font.cppm ${POWER_DIR}/common/screen.cppm ${POWER_DIR}/common/aes.cppm
-        ${POWER_DIR}/common/messages.cppm ${POWER_DIR}/common/logic.cppm ${POWER_DIR}/common/dock.cppm ${POWER_DIR}/common/console.cppm
-        ${POWER_DIR}/common/queue.cppm ${POWER_DIR}/common/store.cppm
-        ${POWER_DIR}/wba/gpio.cppm ${POWER_DIR}/wba/uart.cppm ${POWER_DIR}/wba/spi.cppm ${POWER_DIR}/wba/flash.cppm)
-    target_compile_options(${tgt} PRIVATE -fno-use-cxa-atexit -fno-threadsafe-statics -fno-exceptions -fno-rtti -fno-unwind-tables)
+    target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${POWER_DIR} FILES ${POWER_WBA_MODULES})
+    target_compile_options(${tgt} PRIVATE ${POWER_WBA_CXX_OPTIONS})
     set_target_properties(${tgt} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     target_link_options(${tgt} PRIVATE -fno-lto -T${CMAKE_CURRENT_BINARY_DIR}/power_wba.ld
         $<$<CXX_COMPILER_ID:GNU>:-Wl,--no-warn-rwx-segments>
@@ -229,6 +270,19 @@ function(add_power_wba_target name platform source)
     # 400 MB of nothing.
     add_custom_command(TARGET ${tgt} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary -R TAG_HostStack -R ._user_heap_stack $<TARGET_FILE:${tgt}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+
+    # Its bootloader, <name>_boot.bin, and the two as one image for a blank processor, <name>_full.bin
+    # (at 0x08000000: the bootloader, 0xFF up to 16 K, the program).
+    if(platform STREQUAL power_wba54)
+        add_power_wba_boot(${name}_boot STM32WBA54xx ${ARGV3})
+    else()
+        add_power_wba_boot(${name}_boot STM32WBA5Mxx ${ARGV3})
+    endif()
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}_full.bin
+        COMMAND ${CMAKE_COMMAND} -DBOOT=${CMAKE_CURRENT_BINARY_DIR}/${name}_boot.bin -DAPP=${CMAKE_CURRENT_BINARY_DIR}/${name}.bin
+            -DTO=${CMAKE_CURRENT_BINARY_DIR}/${name}_full.bin -P ${POWER_DIR}/boot/join.cmake
+        DEPENDS ${tgt} ${name}_boot.elf ${POWER_DIR}/boot/join.cmake VERBATIM)
+    add_custom_target(${name}_full ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${name}_full.bin)
 endfunction()
 
 # the boards as built, with the STM32WBA54

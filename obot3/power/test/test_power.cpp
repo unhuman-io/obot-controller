@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include "../../bootloader/bootloader_serial.h"
 import power.frame;
 import power.font;
 import power.aes;
@@ -699,6 +700,7 @@ static void test_console() {
     CHECK(parse_console("").kind == ConsoleKind::UNKNOWN);
     CHECK(parse_console("beacon").kind == ConsoleKind::BEACON);
     CHECK(parse_console("sleep").kind == ConsoleKind::SLEEP);
+    CHECK(parse_console("boot").kind == ConsoleKind::BOOT && parse_console("boot 1").kind == ConsoleKind::UNKNOWN);
     CHECK(parse_console("unpair").kind == ConsoleKind::UNPAIR);
     const ConsoleCommand cell = parse_console("c 3650");
     CHECK(cell.kind == ConsoleKind::CELL && cell.number == 3650);
@@ -799,6 +801,49 @@ static void test_store() {
     CHECK(!store_unpack(room, much, store_data_max + 1));
 }
 
+// The bootloader's requests and replies travel on the link and on the dock's wire between the
+// processors' own frames: the same form, so one receiver takes both and tells them by their kind.
+static void test_bootloader_frames() {
+    static_assert(link_frame_max == bootloader_serial_max && link_start == BOOTLOADER_SERIAL_START);
+    static_assert(BOOTLOADER_SERIAL_REQUEST != link_kind_radio && BOOTLOADER_SERIAL_REQUEST != link_kind_main && BOOTLOADER_SERIAL_REQUEST > dock_kind_taken);
+    BootloaderRequest request{};
+    request.command = BOOTLOADER_WRITE;
+    request.sequence = 3;
+    request.length = 56;
+    request.route = 1;
+    request.address = 0x08004000;
+    for (int k = 0; k < 56; k++) request.data[k] = static_cast<uint8_t>(200 + k);
+    uint8_t frame[bootloader_serial_max], report[link_frame_max];
+    const std::size_t n = bootloader_serial_frame(BOOTLOADER_SERIAL_REQUEST, reinterpret_cast<const uint8_t*>(&request), sizeof request, frame);
+    CHECK(n == link_frame_max);
+    MainReport main_report;
+    main_report.battery_cv = 3800;
+    const std::size_t m = make_link_frame(main_report, report);
+
+    // a report, the longest request, a report: all three come out of the applications' receiver
+    LinkReceiver receiver;
+    int reports = 0, requests = 0;
+    auto feed = [&](const uint8_t* bytes, std::size_t length) {
+        for (std::size_t k = 0; k < length; k++) {
+            if (!receiver.put(bytes[k])) continue;
+            if (receiver.kind() == link_kind_main && receiver.length() == main_report_size) {
+                reports += unpack_main_report(receiver.payload()).battery_cv == 3800;
+            } else if (receiver.kind() == BOOTLOADER_SERIAL_REQUEST) {
+                requests += receiver.length() == sizeof request && std::memcmp(receiver.payload(), &request, sizeof request) == 0;
+            }
+        }
+    };
+    feed(report, m);
+    feed(frame, n);
+    feed(report, m);
+    CHECK(reports == 2 && requests == 1);
+    // and the other way: the bootloader's receiver takes a frame the applications make, and their check is the same
+    BootloaderSerialReceiver theirs;
+    int taken = 0;
+    for (std::size_t k = 0; k < m; k++) taken += theirs.put(report[k]) && theirs.kind() == link_kind_main;
+    CHECK(taken == 1 && crc16(frame, 20) == bootloader_crc16(frame, 20));
+}
+
 int main(int argc, char** argv) {
     test_aes();
     test_display();
@@ -811,6 +856,7 @@ int main(int argc, char** argv) {
     test_lights();
     test_console();
     test_store();
+    test_bootloader_frames();
     test_screens(argc > 1 ? argv[1] : nullptr);
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

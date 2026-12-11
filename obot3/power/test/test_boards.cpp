@@ -102,11 +102,11 @@ static void check_display(const char* board_name) {
 }
 
 static void check_dock_port(const char* board_name) {
-    // USART1 from the 16 MHz oscillator: 2400 baud, one wire
+    // USART1 from the 16 MHz oscillator: 115200 baud, one wire, with its interrupt for both ways
     CHECK((fake_rcc.CR & RCC_CR_HSION) && (fake_rcc.CCIPR1 & 3) == 2 && (fake_rcc.APB2ENR & RCC_APB2ENR_USART1EN));
-    CHECK(fake_uart[1].BRR == 6667 && fake_uart[1].CR3 == USART_CR3_HDSEL);
-    CHECK(fake_uart[1].CR1 == (USART_CR1_FIFOEN | USART_CR1_TE | USART_CR1_RE | USART_CR1_UE));
-    CHECK(!fake_irq_enabled[USART1_IRQn]);
+    CHECK(fake_uart[1].BRR == 139 && fake_uart[1].CR3 == USART_CR3_HDSEL);
+    CHECK(fake_uart[1].CR1 == (USART_CR1_FIFOEN | USART_CR1_RXNEIE_RXFNEIE | USART_CR1_TE | USART_CR1_RE | USART_CR1_UE));
+    CHECK(fake_irq_enabled[USART1_IRQn] && fake_irq_priority[USART1_IRQn] == 13);
 }
 
 template <typename Board>
@@ -241,6 +241,30 @@ static void test_one_wire() {
     // (a variable does not behave as a fifo: three echoes and an answer cannot be played here)
     fake_uart[1].ISR = USART_ISR_FE;                // a framing error is cleared
     CHECK(!wire.read(byte) && fake_uart[1].ICR == USART_ISR_FE);
+
+    // The same port with its interrupt, as the applications run it: what is written asks for the
+    // interrupt, the handler sends as much as the fifo takes and stops asking when there is no more
+    reset();
+    static constexpr UARTInit fast{.port = UARTPort::USART_1, .baud = 115'200, .one_wire = true, .receive_interrupt = true};
+    static OneWire<fast, 256> driven;
+    uint8_t frame[69];
+    for (std::size_t k = 0; k < sizeof frame; k++) frame[k] = static_cast<uint8_t>(k + 1);
+    driven.write(frame, sizeof frame);
+    CHECK((fake_uart[1].CR1 & USART_CR1_TXEIE_TXFNFIE) && fake_primask == 0 && driven.echo == 0);
+    driven.poll();                                  // does nothing here
+    CHECK(driven.echo == 0);
+    for (int k = 1; k <= 8; k++) {
+        driven.interrupt();
+        CHECK(driven.echo == static_cast<uint32_t>(8 * k) && fake_uart[1].TDR == static_cast<uint32_t>(8 * k));
+        CHECK(fake_uart[1].CR1 & USART_CR1_TXEIE_TXFNFIE);
+        CHECK(!driven.idle());
+    }
+    driven.interrupt();                             // the last five
+    CHECK(driven.echo == 69 && fake_uart[1].TDR == 69 && !(fake_uart[1].CR1 & USART_CR1_TXEIE_TXFNFIE));
+    CHECK(!driven.idle());                          // still on the wire
+    fake_uart[1].ISR |= USART_ISR_TC;
+    CHECK(driven.idle());
+    CHECK(!driven.read(byte));                      // nothing came in: the port is not read here, the queue is
 }
 
 int main() {

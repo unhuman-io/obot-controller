@@ -81,6 +81,7 @@ time while it is off; the remote all the time until it hears the robot and then 
                 wba.cmake; overlay/: two of ST's configuration headers, extended
     radio/      power_radio: board.h (its boards), radio_app.cpp
     remote/     power_remote: board.h (its boards), remote_app.cpp
+    boot/       the radio processors' bootloader (boot.cpp), its linker script, join.cmake
     tools/      robot_end.py: the robot's end of the radio link on a Linux computer, for the bench
 
 ### ST's code and ours on the radio processors
@@ -138,8 +139,13 @@ the flash and the sleep are the same code as on the remote.
 
 - **Connect** an STLINK-V3 to CN3 (STDC14); the USB-C socket only powers the card. The probe
   gives the PC the debug port and a serial port: 115200 baud, 8N1. `?` lists the commands.
-- **Flash** `power_remote_evb.bin` at 0x08000000 (or the `.elf`), for instance
-  `STM32_Programmer_CLI -c port=SWD -w power_remote_evb.elf -rst`.
+- **Flash** `power_remote_evb_full.bin` at 0x08000000 the first time: the bootloader and the
+  program, for instance
+  `STM32_Programmer_CLI -c port=SWD -w power_remote_evb_full.bin 0x08000000 -rst`. (The `.elf`
+  and the plain `.bin` are the program alone, which starts at 0x08004000.)
+- **After that** the serial port loads a new program: `boot` at the console, or just
+  `scripts/load_can.py --serial /dev/ttyACM0 --address 0x8004000 --file power_remote_evb.bin`,
+  which types it. LD1 blinks while the card is in its bootloader.
 - **B2** is the PAUSE button. **LD1** is lit whenever any of the remote's three lights would be.
 - **Console**: `s` pushes and releases the red button, `w` takes a wire off it, `p` and `h`
   press and hold PAUSE, `d` puts it on the dock, `c 3600` sets the cell's voltage, `i` says what
@@ -187,6 +193,59 @@ Tried on the AGX Orin (Realtek RTL8822CE, Bluetooth 5.1, kernel 6.8): it adverti
 neighbourhood's advertisements at the same time, and stops cleanly. The Jetson Nano r1 has an
 Intel adapter with Bluetooth LE as well (not tried: it was off); tv has no Bluetooth.
 
+## Loading programs: the bootloaders
+
+Every processor is loaded with the one protocol of `obot3/bootloader/bootloader_protocol.h`
+(INFO, ERASE, WRITE, READ, CRC, RESET, ENTER; a reply to every request), which the motor boards'
+can bootloader already had. What is done with a request is one piece of code for all of them
+(`bootloader_load.h`); a processor adds its flash and a transport.
+
+| Processor | Bootloader | Transport | From the can bus |
+|---|---|---|---|
+| power board, main controller | none yet | (can fd) | node 0x70, route 0 |
+| power board, radio processor | `power_radio_boot`, 16 K | the UART to the main controller, 115200 | node 0x70, route 1 |
+| remote | `power_remote_boot`, 16 K | the dock's data contact, one wire, 115200 | node 0x70, route 2 |
+| ST's card | `power_remote_evb_boot`, 16 K | USART1 at the debug connector, 115200 | (a PC's serial port) |
+
+- **A serial frame** is the processors' own: `0xA5 | kind | length | request or reply | CRC-16`,
+  kinds 0x10 and 0x11. So bootloader traffic and the reports share the link and the dock's wire.
+- **The way through** is the applications: one that gets a request with a `route` other than 0
+  takes one off and sends it on to the processor behind it, and passes the reply back
+  (`bootloader_relay.h`). The main controller does that between the can bus and the link, the
+  radio processor between the link and the dock. They keep nothing between request and reply.
+- **Why the applications and not the bootloaders**: a processor in its bootloader does not run
+  its board. The radio processor's switches the converters, which are the main controller's
+  supply; the main controller's switches the computer's 12 V. A bootloader that passed requests
+  on would have switched off what sends them.
+- **A bootloader loads only its own processor**, in place, from 0x08004000. An application
+  answers a request for itself with "this is the application", and an ENTER by resetting into
+  its bootloader. The radio processor's bootloader switches the two converters on, so that the
+  main controller is there to pass requests on; the bus stays off.
+- **In**: an ENTER request (the console's `boot` on ST's card), a reset by a watchdog, or no
+  program in the flash. **Out**: a RESET request.
+
+      scripts/load_can.py --can_id 0x70 --route 2 --address 0x8004000 --file power_remote.bin
+      scripts/load_can.py --can_id 0x70 --route 1 --address 0x8004000 --file power_radio.bin
+
+What this cannot do, and what is not there:
+
+- **From the robot's own computer** only the remote can be loaded this way. A processor that
+  resets lets go of its pins for a moment, and the radio processor's pins hold the converters
+  on: the 12 V rail is expected to drop, and the computer with it. Its bootloader switches the
+  converters on again and the main controller comes back to pass requests on, but with the
+  computer's output off. So the radio processor is loaded from a PC on the can bus with its own
+  power. (Two ways out, neither built: the image stored in the radio processor's spare flash
+  and installed after the computer has shut down; or enable lines that hold through a reset.)
+- **ENTER is taken at any time**, as on the motor boards: sent to the radio processor while the
+  robot runs, it stops the robot.
+- **The main controller has no bootloader**: motorlib has no flash module for the STM32G564
+  yet. Until then it is loaded through its debug pads.
+- **No watchdog is started by these bootloaders** (the motor boards' starts one): the radio
+  programs sleep for long stretches and do not feed one. A program that hangs is therefore not
+  brought back to its bootloader; the debug pads are.
+- **The dock's wire now runs at 115200 baud** for everything, pairing included (it was 2400),
+  with the port's interrupt. The series resistors and the pull-up allow it on paper.
+
 ## Building
 
 `power_main` is built with the rest of obot3 (`cmake --preset gcc` or `llvm`, target
@@ -196,7 +255,10 @@ The two radio programs need ST's STM32CubeWBA package, which is not in this repo
 
     obot3/power/fetch_stm32cubewba.sh                   # v1.11.0, 750 MB, to ~/src/STM32CubeWBA
     cmake --preset gcc -DSTM32CUBE_WBA=$HOME/src/STM32CubeWBA
-    cmake --build --preset gcc -t power_radio.elf -t power_remote.elf -t power_remote_evb.elf
+    cmake --build --preset gcc -t power_radio_full -t power_remote_full -t power_remote_evb_full
+
+For each program that gives `<name>.bin` (the program, linked for 0x08004000), `<name>_boot.bin`
+(its bootloader) and `<name>_full.bin` (both, for a blank processor at 0x08000000).
 
 They are built on ST's example `BLE_BeaconHCI`: its start-up (clocks, RTC, timer server, low
 power manager) and ST's Bluetooth LE link layer, used through HCI commands only. ST's code is
@@ -205,6 +267,7 @@ compiled from the package unchanged and none is copied here; ST's licence for th
 allows their use on ST's processors. See `wba/wba.cmake` for exactly what is taken from where.
 
     obot3/power/test/run.sh                             # the tests; a second argument: a directory for pictures of the screens
+    obot3/bootloader/test/run.sh                        # the bootloaders' common code, and load_can.py loading through it
 
 The tests are two programs and a script. `test_power.cpp` is the logic, the messages, the
 screens. `test_boards.cpp` starts each board class of the radio programs with variables in place
@@ -261,9 +324,8 @@ Assumed, to be checked on the first board:
 Not written:
 
 - the battery pack's data line (protocol unknown);
-- reprogramming the main controller from the radio processor (the wiring is there: its reset, boot
-  pin and boot loader UART);
-- obot3's text api and debug monitor in `power_main`; a CAN boot loader for it;
+- a bootloader for the main controller (see `Loading programs`);
+- obot3's text api and debug monitor in `power_main`;
 - charging the remote while the robot is off works by starting the converters (the main
   controller then runs too); nothing limits how long;
 - the main controller's CAN status has no sender-side check that the computer has shut down

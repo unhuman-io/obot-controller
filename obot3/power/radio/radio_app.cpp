@@ -13,6 +13,8 @@
 #include "port.h"
 #include "board.h"
 #include "../wba/store.h"
+#include "../../bootloader/bootloader_relay.h"
+#include "../../bootloader/bootloader_serial.h"
 import power.aes;
 import power.messages;
 import power.logic;
@@ -72,11 +74,49 @@ void pairing_changed() {
     new_session();
 }
 
+// Requests of obot3/bootloader/bootloader_protocol.h, which the main controller passes on from the
+// can bus. One for this processor is answered (ENTER: and then it resets into its bootloader,
+// ../boot/boot.cpp); one for the remote goes on to the dock's wire, and what the remote answers
+// goes back to the main controller as it is.
+uint32_t boot_ms;
+bool boot_seen;
+
+void boot_request(const uint8_t* payload, std::size_t length, uint32_t now) {
+    uint8_t request[sizeof(BootloaderRequest)], frame[bootloader_serial_max];
+    if (length > sizeof request) return;
+    std::memcpy(request, payload, length);
+    BootloaderReply reply;
+    bool enter;
+    switch (bootloader_application(request, length, true, reply, enter)) {
+        case BootloaderFor::NOBODY:
+            return;
+        case BootloaderFor::HERE:
+            board.link_write(frame, bootloader_serial_frame(BOOTLOADER_SERIAL_REPLY, reinterpret_cast<const uint8_t*>(&reply),
+                                                            bootloader_reply_size(reply.length), frame));
+            if (enter) {
+                board.link_flush();     // the reply goes out first
+                port_enter_bootloader();
+            }
+            break;
+        case BootloaderFor::BEHIND:
+            board.dock_wire.write(frame, bootloader_serial_frame(BOOTLOADER_SERIAL_REQUEST, request, length, frame));
+            break;
+    }
+    boot_ms = now;
+    boot_seen = true;
+}
+
 void dock_poll(uint32_t now) {
     uint8_t byte;
     board.dock_wire.poll();
     while (board.dock_wire.read(byte)) {
         if (!from_dock.put(byte)) continue;
+        if (from_dock.kind() == BOOTLOADER_SERIAL_REPLY) {      // the remote's, or its bootloader's: to the main controller
+            uint8_t frame[bootloader_serial_max];
+            board.link_write(frame, bootloader_serial_frame(BOOTLOADER_SERIAL_REPLY, from_dock.payload(), from_dock.length(), frame));
+            continue;
+        }
+        if (from_dock.kind() == BOOTLOADER_SERIAL_REQUEST) continue;
         uint8_t random[16], reply[link_frame_max];
         for (int k = 0; k < 4; k++) {
             const uint32_t word = port_random();
@@ -99,6 +139,10 @@ void dock_poll(uint32_t now) {
 // the link's interrupt: the main controller's bytes, taken as they come
 static_assert(POWER_RADIO_BOARD::link.port == UARTPort::LPUART_1);
 extern "C" void LPUART1_IRQHandler(void) { board.link_interrupt(); }
+// the dock's: both ways (ST's file has a handler of this name for its log, which these boards
+// do not have: wba.cmake gives that one another name)
+static_assert(POWER_RADIO_BOARD::dock_port.port == UARTPort::USART_1);
+extern "C" void USART1_IRQHandler(void) { board.dock_wire.interrupt(); }
 
 extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t) {
     RemoteStatus status;
@@ -123,10 +167,13 @@ extern "C" void app_tick(void) {
     const uint32_t now = port_ms();
     uint8_t byte;
     while (board.link_read(byte)) {
-        if (from_main.put(byte) && from_main.kind() == link_kind_main && from_main.length() == main_report_size) {
+        if (!from_main.put(byte)) continue;
+        if (from_main.kind() == link_kind_main && from_main.length() == main_report_size) {
             main_report = unpack_main_report(from_main.payload());
             main_ms = now;
             main_heard = true;
+        } else if (from_main.kind() == BOOTLOADER_SERIAL_REQUEST) {
+            boot_request(from_main.payload(), from_main.length(), now);
         }
     }
     dock_poll(now);
@@ -194,5 +241,8 @@ extern "C" void app_tick(void) {
     // windows, awake twice a second for the display. Else: every 20 ms, clocks on.
     const bool idle = !on && !in.power_button && !in.pair_button && !dock_seen;
     port_allow_stop(idle);
-    port_tick_period(idle ? 500 : 20);
+    // (while a program is on its way through: every 2 ms, as each request waits for this to come round)
+    const bool loading = boot_seen && now - boot_ms < 2000;
+    port_tick_period(idle ? 500 : loading ? 2
+                                          : 20);
 }

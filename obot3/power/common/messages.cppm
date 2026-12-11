@@ -262,8 +262,10 @@ struct MainReport {                 // main controller -> radio module, 20 a sec
 };
 inline constexpr uint8_t link_start = 0xA5;
 inline constexpr uint8_t link_kind_radio = 1, link_kind_main = 2;
+// (0x10 and 0x11 are the requests and replies of obot3/bootloader/bootloader_protocol.h, which
+// pass along the link and the dock's wire in the same form: 64 bytes at the most)
 inline constexpr std::size_t radio_report_size = 5, main_report_size = 16;
-inline constexpr std::size_t link_frame_max = 3 + 24 + 2;       // (the dock's frames use the same form and are longer)
+inline constexpr std::size_t link_frame_max = 3 + 64 + 2;       // (the dock's frames and the bootloader's use the same form)
 
 constexpr uint16_t crc16(const uint8_t* data, std::size_t length) {
     uint16_t crc = 0xFFFF;

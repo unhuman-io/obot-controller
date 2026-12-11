@@ -72,11 +72,12 @@ struct ControllerWba54 {
     static constexpr Pin battery{'A', 1};                               // ADC4 channel 8, behind 2.2 M / 100 k
 
     static constexpr UARTInit link{.port = UARTPort::LPUART_1, .baud = 115'200, .receive_interrupt = true};      // to the main controller
-    static constexpr UARTInit dock_port{.port = UARTPort::USART_1, .baud = 2400, .one_wire = true};
+    // (115200 baud, with its interrupt: the dock also carries the remote's program to its bootloader)
+    static constexpr UARTInit dock_port{.port = UARTPort::USART_1, .baud = 115'200, .one_wire = true, .receive_interrupt = true};
 
     Display display;
-    ByteQueue<64> link_received;
-    OneWire<dock_port> dock_wire;
+    ByteQueue<256> link_received;
+    OneWire<dock_port, 256> dock_wire;
 
     void start(this auto& self) {
         device_pin_config<controller_pins<std::remove_cvref_t<decltype(self)>>()>();
@@ -92,6 +93,7 @@ struct ControllerWba54 {
     }
     bool link_read(uint8_t& byte) { return link_received.get(byte); }
     void link_write(const uint8_t* data, std::size_t length) { uart_write<link>(data, length); }
+    void link_flush() { uart_flush<link>(); }
 
     void light(this auto& self, const Lights& lights) {
         self.red.write(!lights.red);

@@ -54,6 +54,13 @@ void pairing_changed() {
 }
 }  // namespace
 
+// the dock's port: both ways. (ST's file has a handler of this name for its log; on the boards
+// that have a dock and no log, wba.cmake gives that one another name. ST's card is the other way round.)
+#ifndef POWER_WBA_CONSOLE
+static_assert(POWER_REMOTE_BOARD::dock_port.port == UARTPort::USART_1);
+extern "C" void USART1_IRQHandler(void) { board.dock_wire.interrupt(); }
+#endif
+
 extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t rssi) {
     uint32_t said;
     RobotStatus status;

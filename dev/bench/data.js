@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796962515892,
+  "lastUpdate": 1796962795740,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -179935,6 +179935,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1094.204224,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "1c2fb16468df1d0a9fb19ad843bac28038a93b1a",
+          "message": "power: the computer's supply is kept through a processor reset\n\nThe power board gets capacitors on two enables (obot-cad): 4.7 uF with\n37.4k on the 12 V converter's, 2.2 uF on the 12 V output's; the 5 V\nconverter's enable now comes from the 12 V rail, so it follows the 12 V\nconverter. A pin let go by a reset leaves its line on for 0.14 s at\nleast, and each processor takes its line up again first thing:\n\n- the radio processor's bootloader, on every start and before it decides\n  anything, reads DCDC_ON and drives it high if it is still high\n  (gpio_keep_high: level first, mode after, no low moment); the program\n  does the same at its start and finds the pin driven\n- the main controller reads OUT12_ON before it sets up its clocks\n- V5_ON is open drain: it can hold the 5 V converter off, never drive\n  its enable above the converter's input\n\nControllerLogic::resume(): converters on, nothing said to the main\ncontroller until it is heard (it leaves the computer's supply as it is\nmeanwhile); then on if the computer has its supply, charging or off if\nnot. MainLogic::resume(): the 12 V output on until the radio processor\nsays otherwise. The motor bus is off through any reset, as before.\n\nTimes are from the parts' datasheets; nothing has run on a board.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F",
+          "timestamp": "2026-12-10T20:06:25-08:00",
+          "tree_id": "155124b3dc6d437db74242c23840205f519c29b2",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/1c2fb16468df1d0a9fb19ad843bac28038a93b1a"
+        },
+        "date": 1796962793592,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles_llvm",
+            "value": 806,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles_llvm",
+            "value": 2743,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles_llvm",
+            "value": 2743.62,
+            "unit": "cycles",
+            "extra": "2763 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles_llvm",
+            "value": 808.551,
+            "unit": "cycles",
+            "extra": "808 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period_llvm",
+            "value": 16999.9,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size_llvm",
+            "value": 170172,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size_llvm",
+            "value": 6924,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size_llvm",
+            "value": 172656,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size_llvm",
+            "value": 6520,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size_llvm",
+            "value": 87516,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used_llvm",
+            "value": 2551,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used_llvm",
+            "value": 6450,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used_llvm",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime_llvm",
+            "value": 34523668,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1041.030518,
             "unit": "Hz",
             "extra": "0 times"
           }

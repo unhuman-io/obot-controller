@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796957198476,
+  "lastUpdate": 1796957409794,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -179407,6 +179407,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 1148.38501,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "f0a7ca8a8b0040025501a1b11835dd546f404be0",
+          "message": "power: a bootloader for the radio processors, and the applications pass its requests on\n\npower_radio_boot, power_remote_boot, power_remote_evb_boot (obot3/power/boot):\nthe first 16 K of the flash of an STM32WBA54 or STM32WBA5MMG, 3.4 K of code,\nnothing of ST's but its register header. It loads the program behind it with\nthe protocol of obot3/bootloader, on the UART to the main controller (power\nboard), on the dock's data contact (remote) or on the debug connector's\nserial port (ST's card). The programs are linked for 0x08004000; <name>_full.bin\nis bootloader and program for a blank processor.\n\nThe applications pass requests on: the main controller between the can bus\nand the link (route 1: the radio processor), the radio processor between the\nlink and the dock (route 2: the remote). ENTER, or \"boot\" at the card's\nconsole, resets into the bootloader.\n\nFor that the dock's wire runs at 115200 baud with the port's interrupt, for\npairing too (it was 2400, polled): ST's handler for USART1, which is for a\nlog these boards do not have, gets out of the way.\n\nThe main controller has no bootloader yet (no flash module for the STM32G564).\nNothing of this has run on a processor.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAsccM8ME1gSedxTuRb7F",
+          "timestamp": "2026-12-10T18:38:13-08:00",
+          "tree_id": "d1f9035c68898dfc2d246638f9ab79777c4fe161",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/f0a7ca8a8b0040025501a1b11835dd546f404be0"
+        },
+        "date": 1796957408515,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles_llvm",
+            "value": 805,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles_llvm",
+            "value": 2745,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles_llvm",
+            "value": 2743.7,
+            "unit": "cycles",
+            "extra": "2749 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period_llvm",
+            "value": 3399.74,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles_llvm",
+            "value": 808.161,
+            "unit": "cycles",
+            "extra": "808 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size_llvm",
+            "value": 170172,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size_llvm",
+            "value": 6924,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size_llvm",
+            "value": 172656,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size_llvm",
+            "value": 6520,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size_llvm",
+            "value": 87516,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used_llvm",
+            "value": 2551,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used_llvm",
+            "value": 6450,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used_llvm",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime_llvm",
+            "value": 34518433,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1041.030518,
             "unit": "Hz",
             "extra": "0 times"
           }

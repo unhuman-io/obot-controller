@@ -223,13 +223,16 @@ constexpr auto power_irq_init = []() consteval {
 extern "C" void Reset_Handler();
 __attribute__((section(".isr_vector"), used)) constinit const auto vector_table = get_vector_table<power_irq_init>(&_estack, Reset_Handler);
 
+// (the first thing the reset handler calls, before the memory is set up)
 void clock_config() {
+    power_output12_keep();      // first: the computer's supply, if it was on, is running down
     device_rcc_clock_config<power_rcc_clock_init>();
 }
 
 void pin_config() {
     device_rcc_config<power_rcc_init>();
-    device_pin_config<power_gpio_init>();       // BUS_EN and OUT12_ON low, as they were
+    device_pin_config<power_gpio_init>();       // BUS_EN low, as it was; OUT12_ON as clock_config() left it
+    if (power_output12_kept()) logic.resume();
     device_can_config<power_can_init>();
     can_filter<power_can_init>(0, power_can_address | 0xFu << 7, 0);
     can_filter<power_can_init>(1, 0x7F | 0xFu << 7, 0);

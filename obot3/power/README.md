@@ -24,7 +24,26 @@ by gcc and by clang, and has never met a board. `Open points` below lists what w
   asleep in Stop mode. Twice a second it wakes for a moment to keep the display alive; once a
   second it says its status on the air and listens for 30 ms. The power button wakes it at once.
 - **On**: the power button (short press), or PAUSE held on the remote. The radio processor starts
-  the two converters, which powers the main controller; the computer's 12 V output follows.
+  the 12 V converter; the 5 V converter follows the 12 V rail by itself (on above about 7.9 V,
+  off below about 6.3 V), which powers the main controller; the computer's 12 V output follows.
+- **A processor that resets does not take the computer's supply away** (its watchdog, a new
+  program, a debugger's short reset). The two enables that matter are held by capacitors while a
+  pin is let go, and each processor takes its line up again as the first thing it does:
+
+  | Line | Held for, pin let go | The pin still reads "was on" for | Who takes it up again |
+  |---|---|---|---|
+  | 12 V converter (`DCDC_ON`, radio processor; the 5 V converter follows) | about 0.2 s (0.14 to 0.3) | 40 ms at least | the radio processor's bootloader, on every start, before it decides anything; the program then finds the pin driven |
+  | computer's 12 V output (`OUT12_ON`, main controller) | about 0.18 s (0.15 to 0.24) | 50 ms at least | the main controller, before it sets up its clocks |
+
+  The radio processor then says nothing to the main controller until it has heard it (the main
+  controller leaves the computer's supply as it is while it hears nothing): the computer has its
+  supply, so the robot is on again, stopped and paused; it has not, so only the remote's
+  charging was on. A line driven low is off in 2 to 5 ms as before, and after a power-on
+  everything starts off. The motor bus has no such hold: any reset is "bus off". The times are
+  worked out from the parts' datasheets, with the capacitors' tolerance; nothing is measured.
+  This needs the power board with those parts (obot-cad: 4.7 uF and 37.4k on the 12 V
+  converter's enable, the 5 V converter's enable from the 12 V rail, 2.2 uF on the 12 V
+  output's enable); `V5_ON` is open drain now and can only hold the 5 V converter off.
 - **The motor bus** is on only while both processors agree. The radio processor lets go of the
   eFuse's enable only while an authenticated message from the paired remote, saying its red
   button is out, is less than 300 ms old; the main controller drives the same line high only
@@ -219,8 +238,9 @@ can bootloader already had. What is done with a request is one piece of code for
   on would have switched off what sends them.
 - **A bootloader loads only its own processor**, in place, from 0x08004000. An application
   answers a request for itself with "this is the application", and an ENTER by resetting into
-  its bootloader. The radio processor's bootloader switches the two converters on, so that the
-  main controller is there to pass requests on; the bus stays off.
+  its bootloader. The radio processor's bootloader switches the converters on (the 12 V one;
+  the 5 V one follows), so that the main controller is there to pass requests on; the bus stays
+  off.
 - **In**: an ENTER request (the console's `boot` on ST's card), a reset by a watchdog, or no
   program in the flash. **Out**: a RESET request.
 
@@ -229,13 +249,17 @@ can bootloader already had. What is done with a request is one piece of code for
 
 What this cannot do, and what is not there:
 
-- **From the robot's own computer** only the remote can be loaded this way. A processor that
-  resets lets go of its pins for a moment, and the radio processor's pins hold the converters
-  on: the 12 V rail is expected to drop, and the computer with it. Its bootloader switches the
-  converters on again and the main controller comes back to pass requests on, but with the
-  computer's output off. So the radio processor is loaded from a PC on the can bus with its own
-  power. (Two ways out, neither built: the image stored in the radio processor's spare flash
-  and installed after the computer has shut down; or enable lines that hold through a reset.)
+- **From the robot's own computer** the remote and the radio processor can be loaded, as far as
+  the design goes: when the radio processor resets into its bootloader and out of it, the 12 V
+  converter's enable is held for 0.14 s at least and its bootloader takes it up again within
+  milliseconds (see `How it behaves`); the main controller leaves the computer's output on
+  while the radio processor is silent, and passes the requests on. The motor bus is off for as
+  long as it takes. This is from datasheet values and has not run on a board: load the radio
+  processor from a PC with its own power the first time, and watch the 12 V rail.
+- **The main controller's own load still drops the computer's 12 V output**: it has no
+  bootloader, and ST's loader in its ROM (which the radio processor can start with `G5_BOOT`)
+  does not drive `OUT12_ON`, so the output goes off about 0.2 s after its reset. A bootloader of
+  its own would take the line up as the program does.
 - **ENTER is taken at any time**, as on the motor boards: sent to the radio processor while the
   robot runs, it stops the robot.
 - **The main controller has no bootloader**: motorlib has no flash module for the STM32G564

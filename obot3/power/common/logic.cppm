@@ -91,6 +91,7 @@ struct ControllerInputs {
 
 struct ControllerOutputs {
     bool converters_on = false;         // DCDC_ON and V5_ON: 12 V and 5 V converters, and with them the main controller
+    bool tell_main = true;              // false: `report` is not to be sent (what the robot was doing is not known yet)
     bool bus_kill = true;               // BUS_KILL: hold the bus eFuse's enable low whatever the main controller says
     RadioReport report{};               // for the main controller
     RobotStatus status{};               // for the remote and the screen
@@ -102,7 +103,8 @@ struct ControllerLogic {
                                  CHARGING,
                                  STARTING,
                                  ON,
-                                 SHUTTING_DOWN };
+                                 SHUTTING_DOWN,
+                                 RESUMING };
     Power power = Power::OFF;
     uint32_t since = 0;                 // when `power` became what it is
     bool paused = true;
@@ -115,6 +117,15 @@ struct ControllerLogic {
         power = next;
         since = now_ms;
     }
+
+    // This processor started again while the converters were on (a new program, a reset of its
+    // own): the board holds the 12 V converter's enable through that and says so at the start.
+    // What was on is the main controller's to say: the computer's supply is its output, and it
+    // leaves that as it is for as long as it hears nothing. So nothing is said to it until it
+    // has been heard: then the robot is on if the computer has its supply, and was only
+    // charging the remote if it has not. The motor bus is off through all of this, and after
+    // it the robot is paused, as after anything that took the bus away.
+    constexpr void resume(uint32_t now_ms) { go(Power::RESUMING, now_ms); }
 
     constexpr ControllerOutputs update(const ControllerInputs& in) {
         ControllerOutputs out;
@@ -153,6 +164,17 @@ struct ControllerLogic {
             case Power::SHUTTING_DOWN:
                 if (in.now_ms - since >= shutdown_grace_ms || pressed == Button::Event::LONG) go(Power::OFF, in.now_ms);
                 break;
+            case Power::RESUMING:
+                if (pressed == Button::Event::LONG) {
+                    go(Power::OFF, in.now_ms);
+                } else if (in.main_fresh) {
+                    go(in.main.computer_on ? Power::ON : in.dock_charge_wanted ? Power::CHARGING
+                                                                               : Power::OFF,
+                       in.now_ms);
+                } else if (in.now_ms - since >= start_timeout_ms) {
+                    go(Power::ON, in.now_ms);       // as after starting: on, with the main controller's silence showing
+                }
+                break;
         }
 
         uint8_t faults = 0;
@@ -179,6 +201,7 @@ struct ControllerLogic {
             case Power::OFF: state = RobotState::OFF; break;
             case Power::CHARGING: state = RobotState::CHARGING; break;
             case Power::STARTING: state = RobotState::STARTING; break;
+            case Power::RESUMING: state = RobotState::STARTING; break;
             case Power::SHUTTING_DOWN: state = RobotState::SHUTTING_DOWN; break;
             case Power::ON:
                 state = (faults & fault::BLOCKING) ? RobotState::FAULT : !allow_bus ? RobotState::STOPPED
@@ -188,6 +211,7 @@ struct ControllerLogic {
         }
 
         out.converters_on = power != Power::OFF;
+        out.tell_main = power != Power::RESUMING;
         out.bus_kill = !allow_bus;
         out.report.state = state;
         out.report.faults = faults;
@@ -257,6 +281,11 @@ struct MainLogic {
     uint32_t bus_since = 0, output_since = 0, last_ms = 0;
     bool started = false;
     uint64_t energy_uws = 0;            // V x A x ms, out of the battery
+
+    // The controller started again (its watchdog, a new program) and found the 12 V output's
+    // enable still high, which the board holds through a reset: the computer has its supply,
+    // and keeps it until the radio module says otherwise.
+    constexpr void resume() { output12_on = true; }
 
     constexpr MainOutputs update(const MainInputs& in) {
         if (!started) {

@@ -119,6 +119,33 @@ struct Pin {
     bool read() const { return (regs()->IDR >> number & 1) != 0; }
 };
 
+// An output that was high before the processor was reset, on a net with a
+// capacitor that holds the level for a while (the power board's 12 V
+// converter: ../radio/board.h): taken up again without a low moment. Out of
+// reset a pin is analog, its input switched off, so it is made an input to be
+// read; read high, the level is written first and the pin made an output
+// after. True: it was high and is driven high now. False: it is as it was
+// found. A pin that is an output already (the bootloader has been here before
+// the application) is read as it is. To be called before the table is
+// written, whose entry for the pin has to leave the level alone (NO_SET).
+inline bool gpio_keep_high(Pin pin) {
+    RCC->AHB2ENR = RCC->AHB2ENR | RCC_AHB2ENR_GPIOAEN | RCC_AHB2ENR_GPIOBEN | RCC_AHB2ENR_GPIOCEN;
+    (void)RCC->AHB2ENR;
+    GPIO_TypeDef* const regs = pin.regs();
+    const uint32_t field = 3u << 2 * pin.number;
+    const bool analog = (regs->MODER & field) == field;
+    if (analog) regs->MODER = regs->MODER & ~field;
+    bool high = false;
+    for (int k = 0; k < 4; k++) high = pin.read();      // (the input takes two clock periods to show the pin)
+    if (high) {
+        pin.write(true);
+        regs->MODER = (regs->MODER & ~field) | 1u << 2 * pin.number;
+    } else if (analog) {
+        regs->MODER = regs->MODER | field;
+    }
+    return high;
+}
+
 // What stops the build when a table is wrong: not constant expressions, so a
 // call while a table is worked out is an error that names the function.
 void gpio_error_no_such_pin();

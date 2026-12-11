@@ -30,6 +30,14 @@
 // they are the main controller's supply, and without the main controller
 // nothing reaches this processor. The blue light (LD1 on ST's card) blinks
 // twice a second.
+//
+// One thing is done on the power board before all of the above, on every
+// start, the way to the application included: if the 12 V converter's enable
+// line is still high (a capacitor holds it through a reset for 0.14 s at
+// least, see ../radio/board.h), the pin drives it high again. So a reset of
+// this processor, and the reset that ends a load, does not take the
+// computer's supply away; the application finds the pin driven and goes on
+// from there. After a power-on the line is low and nothing is driven.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -75,6 +83,9 @@ __attribute__((section(".isr_vector"), used)) constinit const VectorTable vector
 // Nothing here may depend on .data or .bss: they are the application's until
 // bootloader() is chosen
 extern "C" void Reset_Handler() {
+#ifndef POWER_REMOTE_BOARD
+    gpio_keep_high(BootBoard::converter_12v);       // first: the line is running down
+#endif
     const uint32_t reset_flags = RCC->CSR;
     RCC->CSR = reset_flags | RCC_CSR_RMVF;
     const bool requested = (reset_flags & RCC_CSR_SFTRSTF) && _bootloader_flag == bootloader_flag_value;
@@ -131,9 +142,9 @@ consteval GPIOPinInit& pin_of(GPIOInit& init, Pin pin) {
 template <typename B>
 consteval GPIOInit boot_pins() {
     GPIOInit init = controller_pins<B>();
-    // the main controller's supply: it is what passes the requests on
+    // the main controller's supply: it is what passes the requests on. (The 5 V converter's pin is
+    // open drain and let go in the board's table: it follows the 12 V converter.)
     pin_of(init, B::converter_12v).bsrr = GPIOSet::SET;
-    pin_of(init, B::converter_5v).bsrr = GPIOSet::SET;
     return init;
 }
 template <typename B>

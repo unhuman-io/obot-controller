@@ -154,6 +154,7 @@ extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t)
 
 extern "C" void app_init(void) {
     board.start();
+    if (board.resumed) logic.resume(port_ms());
 
     uint8_t record[pairing_record_size];
     port_radio_address(own_address);
@@ -195,8 +196,7 @@ extern "C" void app_tick(void) {
     const ControllerOutputs out = logic.update(in);
 
     board.bus_kill.write(!out.bus_kill);        // open drain: high lets go
-    board.converter_12v.write(out.converters_on);
-    board.converter_5v.write(out.converters_on);
+    board.converters(out.converters_on);
 
     if (out.forget_remote && pairing.valid) {
         pairing = Pairing{};
@@ -208,7 +208,7 @@ extern "C" void app_tick(void) {
     if (heard && now - heard_ms > 1000 && session_ms - heard_ms > 0x80000000u) new_session();
 
     const bool on = out.converters_on;
-    if (on && now - reported_ms >= 50) {        // to the main controller, 20 a second
+    if (on && out.tell_main && now - reported_ms >= 50) {       // to the main controller, 20 a second
         uint8_t frame[link_frame_max];
         board.link_write(frame, make_link_frame(out.report, frame));
         reported_ms = now;

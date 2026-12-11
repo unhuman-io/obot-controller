@@ -369,6 +369,65 @@ static void test_controller() {
     CHECK(forgets == 1);
     c.press(&ControllerInputs::pair_button, 500);
     CHECK(!c.out.forget_remote);
+
+    // The processor starts again with the converters on (the board found the 12 V converter's
+    // enable still high): they stay on without a button, and nothing is said to the main
+    // controller before it has been heard
+    Controller r;
+    r.in.now_ms = 5000;
+    r.logic.resume(r.in.now_ms);
+    r.in.remote_fresh = true;                   // the remote there, its button out: the bus waits all the same
+    r.in.remote = {.stop = StopSwitch::RUN, .pause_presses = 7};
+    r.step(10);
+    CHECK(r.out.converters_on && !r.out.tell_main && r.out.bus_kill && !r.out.report.allow_bus && r.out.status.state == RobotState::STARTING);
+    r.step(200);
+    CHECK(r.out.converters_on && !r.out.tell_main && r.out.bus_kill);
+    // the main controller is heard, the computer has its supply: on, as it was, and paused
+    r.in.main_fresh = true;
+    r.in.main = {.bus_on = false, .computer_on = true, .battery_cv = 3800};
+    r.step(10);
+    CHECK(r.out.converters_on && r.out.tell_main && r.out.report.computer_on && !r.out.bus_kill && r.out.report.allow_bus);
+    CHECK(r.out.status.state == RobotState::PAUSED && r.out.report.pause);
+    // without the remote the bus stays off, as always
+    Controller alone;
+    alone.logic.resume(0);
+    alone.in.main_fresh = true;
+    alone.in.main = {.computer_on = true, .battery_cv = 3800};
+    alone.step(50);
+    CHECK(alone.out.converters_on && alone.out.tell_main && alone.out.report.computer_on && alone.out.bus_kill && alone.out.status.state == RobotState::STOPPED);
+    // the computer has no supply: only the remote's charging was on. Still wanted: it goes on; not: off
+    Controller charging;
+    charging.logic.resume(0);
+    charging.in.dock_charge_wanted = true;
+    charging.step(50);
+    CHECK(charging.out.converters_on && !charging.out.tell_main);
+    charging.in.main_fresh = true;
+    charging.in.main = {.computer_on = false, .battery_cv = 3800};
+    charging.step(10);
+    CHECK(charging.out.status.state == RobotState::CHARGING && charging.out.converters_on && charging.out.tell_main && !charging.out.report.computer_on);
+    Controller nothing;
+    nothing.logic.resume(0);
+    nothing.in.main_fresh = true;
+    nothing.in.main = {.computer_on = false, .battery_cv = 3800};
+    nothing.step(10);
+    CHECK(nothing.out.status.state == RobotState::OFF && !nothing.out.converters_on);
+    // the main controller never heard: on after the time a start has, with that fault showing; and
+    // the power button held switches off from there as from anywhere
+    Controller silent;
+    silent.logic.resume(0);
+    silent.step(start_timeout_ms - 100);
+    CHECK(silent.out.converters_on && !silent.out.tell_main);
+    silent.step(200);
+    CHECK(silent.out.converters_on && silent.out.tell_main && silent.out.report.computer_on && silent.out.status.state == RobotState::FAULT && silent.out.status.faults == fault::MAIN_SILENT);
+    Controller held;
+    held.logic.resume(0);
+    held.in.power_button = true;
+    held.step(long_press_ms + 100);
+    CHECK(held.out.status.state == RobotState::OFF && !held.out.converters_on);
+    // a start without it is off, as it always was
+    Controller cold;
+    cold.step(start_timeout_ms + 100);
+    CHECK(cold.out.status.state == RobotState::OFF && !cold.out.converters_on && cold.out.tell_main);
 }
 
 struct Remote {
@@ -517,6 +576,25 @@ static void test_main_controller() {
     in.battery_cv = 0;
     out = logic.update(in);
     CHECK(out.bus_enable && out.report.faults == fault::MONITOR);
+
+    // The controller starts again with the computer's supply on (the board found the output's
+    // enable still high): it stays on while the radio module is silent, then follows it
+    MainLogic again;
+    again.resume();
+    MainInputs after{.now_ms = 50, .monitors_ok = true, .battery_cv = 3800, .outputs_good = true};
+    out = again.update(after);
+    CHECK(out.output12_on && out.report.computer_on && !out.bus_enable && out.report.faults == fault::RADIO_SILENT);
+    after.now_ms += 5000;
+    CHECK(again.update(after).output12_on);
+    after.radio_fresh = true;
+    after.radio.computer_on = true;
+    CHECK(again.update(after).output12_on && again.update(after).report.faults == 0);
+    after.radio.computer_on = false;
+    CHECK(!again.update(after).output12_on);
+    // and without that it starts off
+    MainLogic cold;
+    MainInputs quiet{.now_ms = 50, .monitors_ok = true, .battery_cv = 3800};
+    CHECK(!cold.update(quiet).output12_on);
 
     // energy: 38 V x 10 A for an hour is 380 Wh
     MainLogic meter;

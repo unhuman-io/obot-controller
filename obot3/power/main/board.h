@@ -57,7 +57,7 @@ inline constexpr auto power_gpio_init = []() consteval {
     init.a[3] = {.net = "LINK_W2G", .function = "usart2 rx", .mode = GPIOMode::ALTERNATE, .pullupd = GPIOPullUpD::PULL_UP, .af = GPIOAF::AF7};
     init.a[8] = {.net = "OUT_PG", .mode = GPIOMode::INPUT};
     init.b[5] = {.net = "PGD", .mode = GPIOMode::INPUT};
-    init.b[7] = {.net = "OUT12_ON", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::RESET};
+    init.b[7] = {.net = "OUT12_ON", .mode = GPIOMode::OUTPUT};      // its level: power_output12_keep(), before this table
     init.b[12] = {.net = "CAN_RXD", .function = "fdcan1 rx", .mode = GPIOMode::ALTERNATE, .af = GPIOAF::AF13};
     init.b[13] = {.net = "CAN_TXD", .function = "fdcan1 tx", .mode = GPIOMode::ALTERNATE, .speed = GPIOSpeed::VERY_HIGH, .af = GPIOAF::AF13};
     init.b[14] = {.net = "CAN_STB", .mode = GPIOMode::OUTPUT, .bsrr = GPIOSet::RESET};       // transceiver awake
@@ -69,6 +69,33 @@ inline constexpr auto power_gpio_init = []() consteval {
     init.g[3] = {.net = "PM_SDA", .function = "i2c2 sda", .mode = GPIOMode::ALTERNATE, .otype = GPIOOType::OPEN_DRAIN, .af = GPIOAF::AF4};
     return init;
 }();
+
+// OUT12_ON: high = the computer's 12 V output on. Behind the pin's 1k the eFuse's enable has
+// 2.2 uF and 100k to ground, so the output stays on through a reset of this controller: about
+// 0.18 s (0.15 to 0.24) with the pin let go, and for the first 50 ms of that the pin read as an
+// input still says "was on". Driven low it is off in about 2 ms: a low pulse of some tens of
+// microseconds does nothing. (Times from the parts' datasheets, not measured.)
+//
+// The first thing after reset, before the clocks: out of reset the pin is analog, its input
+// switched off, so it is made an input to be read; read high, the level is written first and
+// the pin made an output after, so there is no low moment. The table above then leaves the
+// level as it is: low after a power-on (the register's reset value), high if it was kept.
+inline void power_output12_keep() {
+    RCC->RCC_AHB4ENR = RCC->RCC_AHB4ENR | 1u << RCC_RCC_AHB4ENR_GPIOBEN_Pos;
+    (void)RCC->RCC_AHB4ENR;
+    auto* const port = gpio_port<'B'>();
+    gpio_mode(port, 7, GPIOMode::INPUT);
+    bool high = false;
+    for (int k = 0; k < 4; k++) high = gpio_read(port, 7);      // (the input takes two clock periods to show the pin)
+    if (high) {
+        gpio_set(port, 7);
+        gpio_mode(port, 7, GPIOMode::OUTPUT);
+    } else {
+        gpio_mode(port, 7, GPIOMode::ANALOG);
+    }
+}
+// what that found, for the logic (the output register is where it is kept: the memory is not set up yet then)
+inline bool power_output12_kept() { return (gpio_port<'B'>()->GPIO_ODR >> 7 & 1) != 0; }
 
 inline void power_bus_enable(bool on) { on ? gpio_set(gpio_port<'C'>(), 6) : gpio_clear(gpio_port<'C'>(), 6); }
 inline void power_output12(bool on) { on ? gpio_set(gpio_port<'B'>(), 7) : gpio_clear(gpio_port<'B'>(), 7); }

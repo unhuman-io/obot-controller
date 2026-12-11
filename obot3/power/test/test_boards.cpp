@@ -116,8 +116,8 @@ static void test_controller(const char* board_name, int green_pin) {
     board.start();
     check_pins(board_name, {
                                {'B', 0, OUT, 0, true, 0, 0},            // BUS_KILL: the bus held off
-                               {'B', 2, OUT, 0, false, 0, 0},           // DCDC_ON
-                               {'B', 15, OUT, 0, false, 0, 0},          // V5_ON
+                               {'B', 2, OUT, 0, false, 0, 0},           // DCDC_ON: off after a power-on
+                               {'B', 15, OUT, 0, true, 0, 1},           // V5_ON: open drain, let go (it follows the 12 V converter)
                                {'A', 8, OUT, 0, true, 0, 1},            // the main controller's reset: let go
                                {'A', 9, OUT, 0, false, 0, 0},           // its boot pin
                                {'B', 5, ALT, 8},                        // LPUART1 TX
@@ -157,6 +157,41 @@ static void test_controller(const char* board_name, int green_pin) {
     board.link_write(frame, 2);
     CHECK(fake_uart[0].TDR == 2);
     CHECK(board.battery_cv() == 3450);      // 1.5 V at the pin behind 2.2 M / 100 k
+
+    // the converters: the 12 V one driven, the 5 V one let go or held off, never driven high
+    CHECK(!board.resumed);
+    board.converters(true);
+    CHECK((fake_gpio[1].ODR >> 2 & 1) == 1 && (fake_gpio[1].ODR >> 15 & 1) == 1 && (fake_gpio[1].OTYPER >> 15 & 1) == 1);
+    board.converters(false);
+    CHECK((fake_gpio[1].ODR >> 2 & 1) == 0 && (fake_gpio[1].ODR >> 15 & 1) == 0);
+
+    // A start with the 12 V converter's enable line still high (its capacitor, through a reset):
+    // driven high from then on, the rest as after any start
+    reset();
+    fake_gpio[1].IDR = 1u << 2;
+    Board again;
+    again.start();
+    CHECK(again.resumed && (fake_gpio[1].MODER >> 4 & 3) == 1 && (fake_gpio[1].ODR >> 2 & 1) == 1);
+    CHECK((fake_gpio[1].ODR >> 15 & 1) == 1 && (fake_gpio[1].OTYPER >> 15 & 1) == 1 && (fake_gpio[1].ODR & 1) == 0);      // 5 V let go, the bus held off
+}
+
+// A pin taken up again after a reset (gpio_keep_high): what it does to the registers
+static void test_keep_high() {
+    const char* const board_name = "gpio_keep_high";
+    const Pin pin{'B', 2};
+    // high, pin analog as after reset: the level, then output
+    reset();
+    fake_gpio[1].IDR = 1u << 2;
+    CHECK(gpio_keep_high(pin) && (fake_gpio[1].MODER >> 4 & 3) == 1 && (fake_gpio[1].ODR >> 2 & 1) == 1);
+    CHECK((fake_gpio[1].MODER | 3u << 4) == 0xFFFFFFFF && (fake_rcc.AHB2ENR & 7) == 7);      // no other pin touched
+    // again, as the application after the bootloader: an output already, read as it is
+    CHECK(gpio_keep_high(pin) && (fake_gpio[1].MODER >> 4 & 3) == 1 && (fake_gpio[1].ODR >> 2 & 1) == 1);
+    // low: nothing driven, the pin analog as it was found
+    reset();
+    CHECK(!gpio_keep_high(pin) && fake_gpio[1].MODER == 0xFFFFFFFF && fake_gpio[1].ODR == 0);
+    // another pin high does not count
+    fake_gpio[1].IDR = 1u << 3;
+    CHECK(!gpio_keep_high(pin) && fake_gpio[1].MODER == 0xFFFFFFFF && fake_gpio[1].ODR == 0);
 }
 
 template <typename Board>
@@ -274,6 +309,7 @@ int main() {
     test_remote<RemoteModule>("RemoteModule", 4);
     test_evb();
     test_one_wire();
+    test_keep_high();
     if (failures == 0) std::printf("boards: all passed\n");
     return failures != 0;
 }

@@ -201,6 +201,11 @@ jobs:
         sha=$(git rev-parse HEAD | head -c7)
         [ $(motor_util -l | grep $sha | wc -l) -eq $num_motors ]
 
+        # a text request of more than a packet, over usb: by the kernel driver, and
+        # by motor_util in user space
+        scripts/test_long_request.sh -p 1-3.1
+        scripts/test_long_request.sh -u -p 1-3.1
+
         # Handle benchmark naming: blank for gcc, _llvm for llvm
         BM_SUFFIX=""
         if [ "${{ matrix.toolchain }}" != "gcc" ]; then
@@ -285,6 +290,8 @@ jobs:
         # (/usr/local/sbin/can-setup there): can0 is this board at 1/5 Mbps, which is as
         # fast as it gets, can1 the tmotor driver at 1/8 Mbps
         [ $(motor_util -f can0:1 --list-names-only) == can_test ]
+        # a text request of more than a frame
+        scripts/test_long_request.sh -f can0:1
         # found without its address too. The tmotor driver on can1, left in its
         # bootloader, may be in the list as well, before or after it
         motor_util -f --list-names-only | grep -qx can_test

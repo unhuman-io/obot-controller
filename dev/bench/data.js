@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797380224203,
+  "lastUpdate": 1797380816331,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -180859,6 +180859,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 989.347046,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "leemagnusson@gmail.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4b5d1db1cc8bd12e7ab6c5d14757c0ddcd2d3165",
+          "message": "obot3 text api: a request of more than a frame, joined from several (#430)\n\n* obot3 text api: a request of more than a frame, joined from several\n\nA request was one can frame, 63 characters. A host can now send a longer one\nin frames that each have the LONG_PACKET header of a long answer and a part of\nthe request, up to 1000 bytes: motorlib's LongRequest joins them. Every frame\nbut the last is answered with its header, so the host sends the next only when\nthis one is in.\n\nThe frames are taken in the text interrupt. The whole request is served as a\nshort one is: gdb packets and everything while the node is stopped in the\ninterrupt, the rest from the background.\n\nmotorlib: its branch text-api-long-request, which has LongRequest and the same\nfor the obot_g474 (system.h).\n\nOn a tmotor node: 70 requests of 63 to 1000 bytes whose last bytes pick the\nanswer came back right, 30 of them while its status was read at 1 kHz.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* CI: a text request of more than a packet, on usb and both can nodes\n\nscripts/test_long_request.sh asks a node for api_name=<index> with zeros\nbefore the index, 64 to 1000 bytes long, so the last bytes of the request pick\nthe answer, and compares with the short request. And 1001 bytes, which the\nfirmware refuses. Nothing is set.\n\nThe test job runs it over usb (kernel driver, and motor_util in user space),\non the obot_g474 can node, and on the tmotor driver in test_can.sh. motor_util\nthere is the one of motor-realtime's develop, which must have the long\nrequests (motor-realtime#296): with one from before, the test fails.\n\nmotorlib: LongRequest gives up a long request when another comes in between.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* motorlib: long request over spi and uart\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* motorlib: long packets over spi and uart, from a review\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* motorlib: develop, which has the long request (#439)\n\nAlso brings in motorlib #437 (MR0 LED channels) and #438 (velocity across\nthe position rollover, iC-MU implausible reads), which are before it there.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:18:31-08:00",
+          "tree_id": "8f0ed47b15fd1c49e5ee8c91c9354aed5d54b24c",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/4b5d1db1cc8bd12e7ab6c5d14757c0ddcd2d3165"
+        },
+        "date": 1797380815183,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles",
+            "value": 791,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles",
+            "value": 2379,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles",
+            "value": 2336.17,
+            "unit": "cycles",
+            "extra": "2322 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period",
+            "value": 3400,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles",
+            "value": 799,
+            "unit": "cycles",
+            "extra": "798 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period",
+            "value": 16999.8,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size",
+            "value": 231812,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size",
+            "value": 6916,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size",
+            "value": 232116,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size",
+            "value": 8704,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size",
+            "value": 88440,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used",
+            "value": 2979,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used",
+            "value": 8652,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime",
+            "value": 34941262,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 990.958374,
             "unit": "Hz",
             "extra": "0 times"
           }

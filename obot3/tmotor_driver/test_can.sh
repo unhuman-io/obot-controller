@@ -111,6 +111,9 @@ check time_dropped $(( $(api time_dropped) - dropped )) -1 1
 check time_step_ns $(api time_step) -2000000 2000000
 echo "time_rate $(api time_rate) ppb"
 
+# a text request of more than a frame
+"$(dirname "$0")/../../scripts/test_long_request.sh" -f $dev
+
 # still there after the watchdog period several times over
 sleep 3
 [ "$(name)" == obot3_tmotor_driver ]

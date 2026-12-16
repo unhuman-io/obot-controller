@@ -2,6 +2,7 @@
 #include <cstring>
 #include "../motorlib/task.h"   // device header first: the device.* modules carry it in their global module fragment
 #include "../motorlib/motor_messages/motor_messages.h"
+#include "../motorlib/long_request.h"
 #include "system.h"
 #include "basic_config.h"
 #include "obot_enum.h"
@@ -524,6 +525,27 @@ void text_send(TextOut& out) {
 char text_pending[65];
 volatile bool text_pending_request;
 
+// A request of more than a frame comes in several (motorlib/long_request.h). Its frames
+// are answered here, and when it is whole it is served as any other.
+LongRequest text_long;
+char* volatile text_long_pending;
+
+void text_long_answer(const char* data, uint16_t length) {
+    struct {
+        APIControlPacket header;
+        char data[sizeof(APIControlPacket)];
+    } frame;
+    const uint32_t id = obot_can_id(obot_can_ascii_response, tmotor_can_address());
+    if (data[0] != 0) {
+        can_write<tmotor_can_init>(id, data, length + 1);
+        return;
+    }
+    // the header of a frame, sent as a long packet is: what starts with a 0 is no text
+    frame.header = {.control_packet_id = 0, .type = LONG_PACKET, .long_packet = {.total_length = sizeof(frame.data), .packet_number = 1}};
+    std::memcpy(frame.data, data, sizeof(frame.data));
+    can_write<tmotor_can_init>(id, &frame, sizeof(frame));
+}
+
 // FDCAN3: a text request has come in, or the rest of a long reply can go out.
 // What it interrupted is what gdb gets as the registers while the node runs.
 // The gdb packets are served here, which is what lets gdb stop the background
@@ -536,13 +558,19 @@ extern "C" [[gnu::used]] void text_isr_frame(DebugFrame* frame) {
     char data[65];
     for (int length; (length = can_read<tmotor_can_init>(tmotor_can_ascii_fifo, id, data)) >= 0;) {
         data[length] = 0;
-        if (data[0] == '$' || debug.stopped) {
+        // not a frame of a long request while the background has the last one
+        if (text_long_pending != nullptr && data[0] == 0) continue;
+        char* const request = text_long.receive(data, length, text_long_answer);
+        if (request != data && request[0] == 0) continue;
+        if (request[0] == '$' || debug.stopped) {
             TextOut out(text_reply, sizeof(text_reply));
-            text_request(data, out);
+            text_request(request, out);
             text_send(out);
-        } else {
+        } else if (request == data) {
             std::memcpy(text_pending, data, length + 1);
             text_pending_request = true;
+        } else {
+            text_long_pending = request;
         }
     }
     if (text_reply_offset < text_reply_total) text_send_more();
@@ -559,6 +587,15 @@ struct TextLock {
 // The text requests that are no gdb packets, from the background: the main
 // loop is not held up by them. The reply shares the interrupt's way out.
 void text_poll() {
+    static char reply[sizeof(text_reply)];
+    if (text_long_pending != nullptr) {
+        TextOut out(reply, sizeof(reply));
+        text_request(text_long_pending, out);
+        const TextLock lock;
+        text_send(out);
+        text_long_pending = nullptr;
+        return;
+    }
     if (!text_pending_request) return;
     char request[sizeof(text_pending)];
     {
@@ -566,7 +603,6 @@ void text_poll() {
         std::memcpy(request, text_pending, sizeof(request));
         text_pending_request = false;
     }
-    static char reply[sizeof(text_reply)];
     TextOut out(reply, sizeof(reply));
     text_request(request, out);
     const TextLock lock;

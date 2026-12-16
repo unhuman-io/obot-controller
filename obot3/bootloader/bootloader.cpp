@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include "st_device.h"      // device header first: the device.* modules carry it in their global module fragment
 #include "../motorlib/motor_messages/motor_messages.h"
+#include "bootloader_load.h"
 #include "bootloader_protocol.h"
 #include "obot_enum.h"
 import device.rcc_init;
@@ -29,8 +30,10 @@ import device.system;
 // Then it is the node "bootloader" at the can address in the first byte of the
 // parameters (0x08060000): it answers the obot enumeration and the text api
 // (name, serial, version, messages_version, reset) like an application, and
-// loads flash with the protocol in bootloader_protocol.h. It leaves through a
-// reset only, so the application always starts from the reset state.
+// loads flash with the protocol in bootloader_protocol.h (what is done with a
+// request is in bootloader_load.h, shared with the bootloaders of the other
+// processors). It leaves through a reset only, so the application always
+// starts from the reset state.
 
 extern unsigned int _estack, _sidata, _sdata, _edata, __bss_start__, __bss_end__;
 extern "C" void Reset_Handler();
@@ -103,99 +106,24 @@ constexpr uint32_t param_address = 0x08060000;
 uint32_t can_address;       // read once: the parameters can be loaded from here
 bool reset_request;
 
-// [address, address + length) inside [low, high)
-bool in_range(uint32_t address, uint32_t length, uint32_t low, uint32_t high) {
-    return address >= low && address <= high && length <= high - address;
-}
-
-bool blank(uint32_t address, uint32_t length) {
-    const uint32_t* p = reinterpret_cast<const uint32_t*>(address);
-    for (uint32_t i = 0; i < length / 4; i++) {
-        if (p[i] != 0xFFFFFFFF) return false;
+// The processor's part of bootloader_load.h. The application's flash is
+// everything behind the bootloader: only that can be erased and written.
+struct Flash {
+    static constexpr uint32_t word_size = 8;
+    static uint32_t base() { return flash_base; }
+    static uint32_t end() { return flash_end(); }
+    static uint32_t application_address() { return ::application_address; }
+    static uint32_t page_size() { return flash_page_size(); }
+    static const uint8_t* at(uint32_t address) { return reinterpret_cast<const uint8_t*>(address); }
+    static uint32_t erase_page(uint32_t address) { return flash_erase_page(address); }       // 22 ms
+    static uint32_t program(uint32_t address, const uint8_t* bytes) {
+        uint32_t words[2];
+        std::memcpy(words, bytes, sizeof(words));
+        return flash_program(address, words[0], words[1]);
     }
-    return true;
-}
-
-// One request, one reply. The application's flash is everything behind the
-// bootloader: only that can be erased and written.
-void load_request(const BootloaderRequest& request, BootloaderReply& reply) {
-    const uint32_t address = request.address;
-    switch (request.command) {
-        case BOOTLOADER_INFO: {
-            const BootloaderInfo info = {application_address, flash_end(), flash_page_size(), sizeof(request.data)};
-            reply.value = BOOTLOADER_PROTOCOL_VERSION;
-            reply.length = sizeof(info);
-            std::memcpy(reply.data, &info, sizeof(info));
-            break;
-        }
-        case BOOTLOADER_ERASE: {
-            uint32_t length;
-            std::memcpy(&length, request.data, sizeof(length));
-            if (!in_range(address, length, application_address, flash_end())) {
-                reply.status = BOOTLOADER_BAD_RANGE;
-                break;
-            }
-            const uint32_t page_size = flash_page_size();
-            for (uint32_t page = address & ~(page_size - 1); page < address + length; page += page_size) {
-                watchdog_kick();
-                if (blank(page, page_size)) continue;       // 20 us instead of 22 ms
-                if (const uint32_t errors = flash_erase_page(page); errors != 0) {
-                    reply.status = BOOTLOADER_FLASH_ERROR;
-                    reply.value = errors;
-                    break;
-                }
-            }
-            break;
-        }
-        case BOOTLOADER_WRITE: {
-            const uint32_t length = request.length;
-            if (length > sizeof(request.data) || (address & 7) != 0 || !in_range(address, length, application_address, flash_end())) {
-                reply.status = BOOTLOADER_BAD_RANGE;
-                break;
-            }
-            // A request that is repeated because its reply was lost finds its data there
-            if (std::memcmp(reinterpret_cast<const void*>(address), request.data, length) == 0) break;
-            uint32_t words[sizeof(request.data) / 4];
-            std::memset(words, 0xFF, sizeof(words));    // up to the next double word
-            std::memcpy(words, request.data, length);
-            for (uint32_t i = 0; i < (length + 7) / 8; i++) {
-                if (const uint32_t errors = flash_program(address + 8 * i, words[2 * i], words[2 * i + 1]); errors != 0) {
-                    reply.status = BOOTLOADER_FLASH_ERROR;
-                    reply.value = errors;
-                    return;
-                }
-            }
-            if (std::memcmp(reinterpret_cast<const void*>(address), request.data, length) != 0) reply.status = BOOTLOADER_VERIFY_ERROR;
-            break;
-        }
-        case BOOTLOADER_READ:
-            if (request.length > sizeof(reply.data) || !in_range(address, request.length, flash_base, flash_end())) {
-                reply.status = BOOTLOADER_BAD_RANGE;
-                break;
-            }
-            reply.length = request.length;
-            std::memcpy(reply.data, reinterpret_cast<const void*>(address), request.length);
-            break;
-        case BOOTLOADER_CRC: {
-            uint32_t length;
-            std::memcpy(&length, request.data, sizeof(length));
-            if (!in_range(address, length, flash_base, flash_end())) {
-                reply.status = BOOTLOADER_BAD_RANGE;
-                break;
-            }
-            reply.value = crc_compute<crc32_init>(reinterpret_cast<const void*>(address), length);
-            break;
-        }
-        case BOOTLOADER_RESET:
-            reset_request = true;
-            break;
-        case BOOTLOADER_ENTER:      // it is in
-            break;
-        default:
-            reply.status = BOOTLOADER_BAD_COMMAND;
-            break;
-    }
-}
+    static uint32_t crc32(uint32_t address, uint32_t length) { return crc_compute<crc32_init>(reinterpret_cast<const void*>(address), length); }
+    static void kick() { watchdog_kick(); }
+};
 
 // The MotorCommand of an application with BOARD_RESET as its mode, which is
 // what `motor_util set --mode reset` sends: the way out of the bootloader
@@ -276,7 +204,7 @@ void text_request(const char* request) {
                 BootloaderReply reply{};
                 reply.command = frame.request.command | BOOTLOADER_REPLY;
                 reply.sequence = frame.request.sequence;
-                load_request(frame.request, reply);
+                if (bootloader_load<Flash>(frame.request, reply)) reset_request = true;
                 can_write<can_init>(obot_can_id(obot_can_status, can_address), &reply, offsetof(BootloaderReply, data) + reply.length);
             }
         }

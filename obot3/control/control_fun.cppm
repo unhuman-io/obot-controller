@@ -37,6 +37,21 @@ constexpr T wrap1(T value, T rollover) {
     return value;
 }
 
+// An angle of the motor's shaft in turns as an unsigned 0.32 fixed point
+// number (UQ0.32: 2^32 is one turn) from an encoder's counts and back. Whole
+// turns drop out.
+constexpr uint32_t turn_from_counts(int32_t counts, int32_t cpr) {
+    const int64_t in_turn = (static_cast<int64_t>(counts) % cpr + cpr) % cpr;
+    return static_cast<uint32_t>(((static_cast<uint64_t>(in_turn) << 32) + cpr / 2) / cpr);
+}
+constexpr int32_t counts_from_turn(uint32_t turn, int32_t cpr) {
+    return static_cast<int32_t>((static_cast<uint64_t>(turn) * cpr + 0x80000000u) >> 32) % cpr;
+}
+static_assert(turn_from_counts(-1, 1 << 24) == 0xFFFFFF00 && turn_from_counts((1 << 24) + 1, 1 << 24) == 0x100 &&
+              turn_from_counts(512, 2048) == 0x40000000 && turn_from_counts(1, 3) == 0x55555555);
+static_assert(counts_from_turn(0xFFFFFF00, 1 << 24) == (1 << 24) - 1 && counts_from_turn(0xFFFFFFFF, 1 << 24) == 0 &&
+              counts_from_turn(0x40000000, 2048) == 512 && counts_from_turn(0x55555555, 3) == 1);
+
 // value - value2 across the rollover
 template <class T>
 constexpr T wrap1_diff(T value, T value2, T rollover) {

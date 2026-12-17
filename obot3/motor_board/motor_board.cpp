@@ -13,8 +13,8 @@
 // configuration the motor and its encoder, control/supervisor.cppm the start
 // and the faults, calibration/ what belongs to the one board.
 //
-// It is at the start of the flash and loaded with dfu-util. A loop or a
-// background that stops ends in the processor's bootloader, by the watchdog.
+// It is behind the USB bootloader (bootloader/usb_bootloader.cpp), where a loop
+// or a background that stops ends, by the watchdog, and is loaded with dfu-util.
 
 // ---------------------------------------------------------------- the loops
 
@@ -129,7 +129,9 @@ struct MotorCalibration {
         CURRENT_BIAS    = 1 << 2,
     };
     uint32_t valid = 0;                     // the ones that have been set
-    int32_t electrical_zero = 0;            // encoder counts where an alignment holds the rotor
+    // where an alignment holds the rotor, in turns of the motor's shaft as an
+    // unsigned 0.32 fixed point number: the same for every encoder, and differences wrap by themselves
+    uint32_t electrical_zero = 0;
     int32_t position_zero = 0;              // encoder counts where the position is 0
     float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
     constexpr bool has(Valid which) const { return (valid & which) != 0; }
@@ -167,7 +169,7 @@ void calibration_apply() {
     auto& s = fast_loop.sensors;
     s.position_zero = c.has(C::POSITION_ZERO) ? c.position_zero : 0;
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
-        s.electrical_zero = c.electrical_zero;
+        s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
     }
 }
@@ -177,7 +179,7 @@ void calibration_take() {
     using C = MotorCalibration;
     const auto& s = fast_loop.sensors;
     if (zero_known && BoardEncoder::absolute) {
-        calibration_data.electrical_zero = s.electrical_zero;
+        calibration_data.electrical_zero = turn_from_counts(s.electrical_zero, BoardEncoder::cpr);
         calibration_data.valid |= C::ELECTRICAL_ZERO;
     }
     if (supervisor.current_zero_known) {
@@ -188,12 +190,11 @@ void calibration_take() {
 
 // From the main loop, once an alignment has ended
 void alignment_done() {
-    constexpr int32_t turn = BoardEncoder::cpr / static_cast<int32_t>(board_config.foc.num_poles);      // electrical
     if (calibration_data.has(MotorCalibration::ELECTRICAL_ZERO)) {
-        int32_t difference = (fast_loop.sensors.electrical_zero - calibration_data.electrical_zero) % turn;
-        if (difference > turn / 2) difference -= turn;
-        if (difference < -turn / 2) difference += turn;
-        align_difference = 360.f * difference / turn;
+        const uint32_t found = turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr);
+        // times the electrical turns in one of the shaft, it wraps once per electrical turn
+        const int32_t electrical = (found - calibration_data.electrical_zero) * static_cast<uint32_t>(board_config.foc.num_poles);
+        align_difference = electrical * (360.f / 4294967296.f);
     }
     zero_known = true;
     alignments = alignments + 1;
@@ -319,7 +320,7 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
-//   go_to_bootloader=b007, reset        into the processor's bootloader at the reset
+//   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
 #define READ(name, value)         text_float(name, [] { return static_cast<float>(value); })
@@ -379,7 +380,7 @@ constexpr TextVariable text_variables[] = {
 
     // the encoder and its electrical zero
     READ_INT("menc", fast_loop.get_status().measured.motor_encoder),
-    READ_INT("electrical_zero_pos", fast_loop.sensors.electrical_zero),
+    READ_INT("electrical_zero", turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr)),     // 2^32 is a turn of the shaft
     READ_INT("zero_known", zero_known),
     READ_INT("alignments", alignments),
     READ("align_difference", align_difference),
@@ -581,10 +582,8 @@ auto led_task_instance = led_task(sched);
 
 // ------------------------------------------------------------------- start
 
-// The first thing out of reset, before there are any variables
+// The bootloader has started the watchdog
 void clock_config() {
-    system_start();
-    watchdog_start();
     device_rcc_clock_config<board_rcc_clock_init>();
 }
 

@@ -6,6 +6,7 @@ module;
 #include <initializer_list>
 
 export module usb.device;
+export import usb.control;
 
 export {
 // An obot node as a USB device: what a host sees of it and how it answers.
@@ -37,9 +38,6 @@ enum USBString : uint8_t {
     USB_STRING_DFU,
     USB_STRING_COUNT,
 };
-
-inline constexpr uint8_t usb_low(uint16_t value) { return value & 0xFF; }
-inline constexpr uint8_t usb_high(uint16_t value) { return value >> 8; }
 
 template <std::size_t... n>
 constexpr auto usb_join(const std::array<uint8_t, n>&... parts) {
@@ -89,12 +87,6 @@ inline constexpr auto usb_configuration_descriptor = [] {
 
 // ------------------------------------------------------------------- device
 
-struct USBRequest {
-    uint8_t type, request;
-    uint16_t value, index, length;
-};
-static_assert(sizeof(USBRequest) == 8);
-
 // What the application is, and what is told to it. The callbacks come from the
 // USB interrupt.
 struct USBApplication {
@@ -142,27 +134,18 @@ class USBDevice {
     void reset() {
         configuration_ = 0;
         text_active_ = false;
-        control_ = Control::IDLE;
-        after_status_ = AfterStatus::NOTHING;
+        control_.reset();
+        after_ = After::NOTHING;
         Port::open(0, Port::control);
         Port::set_address(0);
     }
 
     void received(int endpoint, bool setup) {
-        const uint32_t length = Port::rx_length(endpoint) < sizeof(packet_) ? Port::rx_length(endpoint) : sizeof(packet_);
         if (endpoint == 0) {
-            if (setup && length == sizeof(USBRequest)) {
-                Port::rx_read(0, packet_, length);
-                USBRequest request;
-                std::memcpy(&request, packet_, sizeof(request));
-                control_ = Control::IDLE;           // a setup packet ends whatever was before it
-                after_status_ = AfterStatus::NOTHING;
-                if (!serve(request)) Port::tx_stall(0);
-            }
-            // else the empty packet with which the host ends a read
-            Port::rx_accept(0);
+            control_.packet_received(setup);
             return;
         }
+        const uint32_t count = Port::rx_length(endpoint), length = count < sizeof(packet_) ? count : sizeof(packet_);
         Port::rx_read(endpoint, packet_, length);
         Port::rx_accept(endpoint);
         if (endpoint == usb_text_endpoint) application.text(packet_, length);
@@ -171,7 +154,7 @@ class USBDevice {
 
     void sent(int endpoint) {
         if (endpoint == 0) {
-            control_sent();
+            control_.packet_sent();
         } else if (endpoint == usb_text_endpoint && text_active_) {
             if (text_end_) text_active_ = false;
             else send_text_packet();
@@ -179,12 +162,10 @@ class USBDevice {
     }
 
  private:
-    enum class Control : uint8_t { IDLE,
-                                   DATA,
-                                   STATUS };
-    enum class AfterStatus : uint8_t { NOTHING,
-                                       ADDRESS,
-                                       DETACH };
+    friend class USBControl<Port, USBDevice>;
+    enum class After : uint8_t { NOTHING,
+                                 ADDRESS,
+                                 DETACH };
 
     void send_text_packet() {
         const uint32_t length = text_left_ < Port::packet_size ? text_left_ : Port::packet_size;
@@ -195,66 +176,32 @@ class USBDevice {
         Port::tx_start(usb_text_endpoint, data, length);
     }
 
-    // The reply to a read: as much of it as the host asked for. One that is
-    // shorter than that ends with a short packet, if need be an empty one.
-    bool reply(const uint8_t* data, uint32_t length, const USBRequest& request) {
-        control_short_ = length < request.length;
-        control_left_ = control_short_ ? length : request.length;
-        control_next_ = data;
-        control_ = Control::DATA;
-        send_control_packet();
-        return true;
+    bool done(After after = After::NOTHING) {
+        after_ = after;
+        return control_.done();
     }
-    void send_control_packet() {
-        const uint32_t length = control_left_ < Port::packet_size ? control_left_ : Port::packet_size;
-        Port::tx_start(0, control_next_, length);
-        control_next_ += length;
-        control_left_ -= length;
-        if (length < Port::packet_size) control_short_ = false;
-        if (control_left_ == 0 && !control_short_) control_ = Control::IDLE;
+    // A control transfer has ended: what had to wait for its answer to be out
+    void finished() {
+        const After after = after_;
+        after_ = After::NOTHING;
+        if (after == After::ADDRESS) Port::set_address(address_);
+        if (after == After::DETACH) application.detach();
     }
-    // The empty packet that says a request without data is done
-    bool done(AfterStatus after = AfterStatus::NOTHING) {
-        control_ = Control::STATUS;
-        after_status_ = after;
-        Port::tx_start(0, nullptr, 0);
-        return true;
-    }
-    void control_sent() {
-        if (control_ == Control::DATA) {
-            send_control_packet();
-        } else if (control_ == Control::STATUS) {
-            control_ = Control::IDLE;
-            const AfterStatus after = after_status_;
-            after_status_ = AfterStatus::NOTHING;
-            if (after == AfterStatus::ADDRESS) Port::set_address(address_);     // not before: the packet was still from the old one
-            if (after == AfterStatus::DETACH) application.detach();
-        }
-    }
+    bool received(const USBRequest&) { return false; }      // nothing here takes data
 
-    bool reply_byte(uint8_t byte, const USBRequest& request) {
+    bool reply_byte(uint8_t byte) {
         buffer_[0] = byte;
-        return reply(buffer_, 1, request);
+        return control_.reply(buffer_, 1);
     }
-    bool reply_string(uint32_t index, const USBRequest& request) {
+    bool reply_string(uint32_t index) {
         if (index >= USB_STRING_COUNT) return false;
-        if (index == USB_STRING_LANGUAGE) {
-            static constexpr uint8_t english[] = {4, 3, 0x09, 0x04};
-            return reply(english, sizeof(english), request);
-        }
-        const char* text = application.string(static_cast<USBString>(index));
-        uint32_t length = 2;
-        while (*text != 0 && length + 2 <= sizeof(buffer_)) {
-            buffer_[length++] = *text++;
-            buffer_[length++] = 0;
-        }
-        buffer_[0] = length;
-        buffer_[1] = 3;
-        return reply(buffer_, length, request);
+        if (index == USB_STRING_LANGUAGE) return control_.reply(usb_language_descriptor, sizeof(usb_language_descriptor));
+        return control_.reply(buffer_, usb_string_descriptor(application.string(static_cast<USBString>(index)), buffer_, sizeof(buffer_)));
     }
 
     // False: the request is not one of this device, which a stall tells the host
-    bool serve(const USBRequest& r) {
+    bool request(const USBRequest& r) {
+        after_ = After::NOTHING;
         constexpr uint8_t in = 0x80, to_interface = 1, to_endpoint = 2, of_class = 0x20;
         enum { GET_STATUS,
                CLEAR_FEATURE,
@@ -268,7 +215,6 @@ class USBDevice {
         enum { DFU_DETACH,
                DFU_GETSTATUS = 3,
                DFU_GETSTATE  = 5 };
-        if (!(r.type & in) && r.length != 0) return false;                      // nothing here takes data
         const bool motor_endpoint = configured() && (r.index & 0x7F) >= 1 && (r.index & 0x7F) <= 2;
         const int endpoint = r.index & 0x7F;
         const bool endpoint_in = (r.index & 0x80) != 0;
@@ -279,13 +225,13 @@ class USBDevice {
                     case GET_STATUS:
                         buffer_[0] = 1;     // self powered
                         buffer_[1] = 0;
-                        return reply(buffer_, 2, r);
-                    case GET_CONFIGURATION: return reply_byte(configuration_, r);
+                        return control_.reply(buffer_, 2);
+                    case GET_CONFIGURATION: return reply_byte(configuration_);
                     case GET_DESCRIPTOR:
                         switch (r.value >> 8) {
-                            case 1: return reply(usb_device_descriptor.data(), usb_device_descriptor.size(), r);
-                            case 2: return reply(usb_configuration_descriptor.data(), usb_configuration_descriptor.size(), r);
-                            case 3: return reply_string(r.value & 0xFF, r);
+                            case 1: return control_.reply(usb_device_descriptor.data(), usb_device_descriptor.size());
+                            case 2: return control_.reply(usb_configuration_descriptor.data(), usb_configuration_descriptor.size());
+                            case 3: return reply_string(r.value & 0xFF);
                         }
                         return false;       // also the one for high speed, which it has not
                 }
@@ -294,7 +240,7 @@ class USBDevice {
                 switch (r.request) {
                     case SET_ADDRESS:
                         address_ = r.value & 0x7F;
-                        return done(AfterStatus::ADDRESS);
+                        return done(After::ADDRESS);
                     case SET_CONFIGURATION:
                         if (r.value > 1) return false;
                         configure(r.value);
@@ -303,10 +249,10 @@ class USBDevice {
                 return false;
             case in | to_interface:
                 if (!configured() || r.index > usb_dfu_interface) return false;
-                if (r.request == GET_INTERFACE) return reply_byte(0, r);
+                if (r.request == GET_INTERFACE) return reply_byte(0);
                 if (r.request == GET_STATUS) {
                     buffer_[0] = buffer_[1] = 0;
-                    return reply(buffer_, 2, r);
+                    return control_.reply(buffer_, 2);
                 }
                 return false;
             case to_interface:
@@ -318,7 +264,7 @@ class USBDevice {
                 if (endpoint != 0 && !motor_endpoint) return false;
                 buffer_[0] = endpoint != 0 && (endpoint_in ? Port::tx_stalled(endpoint) : Port::rx_stalled(endpoint));
                 buffer_[1] = 0;
-                return reply(buffer_, 2, r);
+                return control_.reply(buffer_, 2);
             case to_endpoint:
                 if (r.value != 0 || !motor_endpoint) return endpoint == 0 && r.value == 0 && r.request == CLEAR_FEATURE && done();
                 if (r.request == SET_FEATURE) {
@@ -336,13 +282,13 @@ class USBDevice {
                 if (r.index != usb_dfu_interface) return false;
                 if (r.request == DFU_GETSTATUS) {
                     std::memset(buffer_, 0, 6);     // no error, nothing to wait for, the application runs
-                    return reply(buffer_, 6, r);
+                    return control_.reply(buffer_, 6);
                 }
-                if (r.request == DFU_GETSTATE) return reply_byte(0, r);
+                if (r.request == DFU_GETSTATE) return reply_byte(0);
                 return false;
             case of_class | to_interface:
                 if (r.index != usb_dfu_interface || r.request != DFU_DETACH) return false;
-                return done(AfterStatus::DETACH);
+                return done(After::DETACH);
         }
         return false;
     }
@@ -358,11 +304,8 @@ class USBDevice {
 
     alignas(4) uint8_t packet_[Port::packet_size] = {};      // received
     uint8_t buffer_[254] = {};                          // replies that are put together here: a string of up to 126 characters
-    const uint8_t* control_next_ = nullptr;
-    uint32_t control_left_ = 0;
-    bool control_short_ = false;
-    Control control_ = Control::IDLE;
-    AfterStatus after_status_ = AfterStatus::NOTHING;
+    USBControl<Port, USBDevice> control_{*this};
+    After after_ = After::NOTHING;
     uint8_t address_ = 0;
     volatile uint8_t configuration_ = 0;
 

@@ -34,6 +34,12 @@ import calibration;
         CALIBRATION_INT("cal_phase_mode", data.phase_mode, PHASE_ORDER), \
         text_int("cal_valid", [] { return static_cast<int64_t>(data.valid); }, [](int64_t v) { data.valid = v; }), text_int("cal_sequence", [] { return static_cast<int64_t>(Store::sequence()); })
 
+// How long one of the three takes at the most, us, and 0 for any other request. A host
+// waits 10 ms for an answer if it isn't told so (TIMEOUT_REQUEST in motor_messages.h).
+inline uint32_t calibration_request_time_us(const char* request) {
+    return std::strcmp(request, "cal_save") == 0 || std::strcmp(request, "cal_erase") == 0 ? 100'000 : 0;
+}
+
 // False: the request is none of the three
 template <typename Store>
 bool calibration_request(const char* request, CalibrationData& data, bool allowed, TextOut& out) {

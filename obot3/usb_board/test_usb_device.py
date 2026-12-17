@@ -55,9 +55,10 @@ class Device:
         data = ctypes.create_string_buffer(max(length, 1))
         transfer = Control(kind, request, value, index, length, 1000, ctypes.addressof(data))
         try:
-            return data.raw[:fcntl.ioctl(self.fd, CONTROL, transfer)]
+            count = fcntl.ioctl(self.fd, CONTROL, transfer)     # before data.raw, which is a copy
         except BrokenPipeError:
             return None
+        return data.raw[:count]
 
     def write(self, endpoint, data):
         buffer = ctypes.create_string_buffer(data, len(data))
@@ -65,7 +66,8 @@ class Device:
 
     def read(self, endpoint, length, timeout=1000):
         buffer = ctypes.create_string_buffer(length)
-        return buffer.raw[:fcntl.ioctl(self.fd, BULK, Bulk(0x80 | endpoint, length, timeout, ctypes.addressof(buffer)))]
+        count = fcntl.ioctl(self.fd, BULK, Bulk(0x80 | endpoint, length, timeout, ctypes.addressof(buffer)))
+        return buffer.raw[:count]
 
     def ask(self, request):
         self.write(1, request)

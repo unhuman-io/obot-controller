@@ -245,6 +245,14 @@ GlobalTask<void, 1, 200> text_task(CycleScheduler& sched) {
             answered = true;
         });
         if (answered || (request != packet && request[0] == 0)) continue;
+        if (const uint32_t time_us = calibration_request_time_us(request); time_us != 0) {
+            // a packet of its own, which the host has to have before the cpu is busy
+            static APIControlPacket wait;
+            wait = {.control_packet_id = 0, .type = TIMEOUT_REQUEST, .timeout_request = {time_us}};
+            usb.send_text(&wait, sizeof(wait));
+            for (int i = 0; i < 100 && usb.text_busy(); i++) co_await sched.async_delay_us(100);
+            while (!usb.cancel_text()) co_await sched.async_delay_us(USBPort::packet_time_us);
+        }
         TextOut out(text_reply, sizeof(text_reply));
         text_request(request, out);
         text_send(text_reply, out.length());

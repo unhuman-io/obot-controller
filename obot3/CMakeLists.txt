@@ -85,7 +85,8 @@ function(add_motor_board name config)
     add_obot3_target(${name} device_stm32g474 motor_board/${config} motor_board/motor_board.cpp)
     target_include_directories(${name}.elf PRIVATE motor_board)
     target_sources(${name}.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
-        usb/usb_device.cppm calibration/calibration.cppm encoder/ichaus.cppm control/supervisor.cppm)
+        usb/usb_device.cppm encoder/ichaus.cppm control/supervisor.cppm)
+    add_calibration(${name}.elf)
     target_compile_definitions(${name}.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
     add_custom_command(TARGET ${name}.elf POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}.elf> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)

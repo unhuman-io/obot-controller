@@ -10,7 +10,7 @@ constexpr MotorBoardConfig board_config = [] {
     MotorBoardConfig c = wheel_config("wr", .001f, drv8323::CSAGain::X20);
     c.encoder_dir = 1;
     c.phase_mode = 1;
-    // of board number 105, until its calibration has them
+    // measured on board number 105
     c.current_gain[0] = .979f;
     c.current_gain[1] = .959f;
     c.current_gain[2] = .969f;

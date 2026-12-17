@@ -119,8 +119,22 @@ void tim2_isr() {}      // main.cpp polls it; the main loop has its own interrup
 
 // ------------------------------------------------------------- calibration
 
-// The last 32K of the flash, behind the parameters (0x08060000) and the
-// obot_g474 firmware's calibration (0x08070000)
+// What is measured on a board and its motor, and kept in the end of its flash.
+// All the rest is in board_config.h.
+struct MotorCalibration {
+    static constexpr uint16_t id = 2;
+    enum Valid : uint32_t {
+        ELECTRICAL_ZERO = 1 << 0,
+        POSITION_ZERO   = 1 << 1,
+        CURRENT_BIAS    = 1 << 2,
+    };
+    uint32_t valid = 0;                     // the ones that have been set
+    int32_t electrical_zero = 0;            // encoder counts where an alignment holds the rotor
+    int32_t position_zero = 0;              // encoder counts where the position is 0
+    float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
+    constexpr bool has(Valid which) const { return (valid & which) != 0; }
+};
+
 struct BoardFlash {
     static const uint8_t* at(uint32_t address) { return reinterpret_cast<const uint8_t*>(address); }
     static uint32_t erase(uint32_t address) {
@@ -137,8 +151,9 @@ struct BoardFlash {
         return errors;
     }
 };
-using Calibration = CalibrationStore<BoardFlash, 0x08078000, 0x08079000>;
-CalibrationData calibration_data;
+// 4K apart: a page is 2K or 4K
+using Calibration = CalibrationStore<MotorCalibration, BoardFlash, 0x08080000 - CALIBRATION_SIZE, 0x08080000 - CALIBRATION_SIZE + 0x1000>;
+MotorCalibration calibration_data;
 
 volatile bool zero_known = false;           // the electrical zero in use is one that was stored or found
 volatile bool encoder_ok = false, bias_fault = false;
@@ -147,14 +162,9 @@ volatile uint32_t alignments = 0;
 
 // The stored values into the loops. With the motor off.
 void calibration_apply() {
-    using C = CalibrationData;
+    using C = MotorCalibration;
     const C& c = calibration_data;
     auto& s = fast_loop.sensors;
-    for (int i = 0; i < 3; i++) {
-        s.gain[i] = BoardFastLoopSensors::adc_gain * (c.has(C::CURRENT_GAIN) ? c.current_gain[i] : board_config.current_gain[i]);
-    }
-    s.dir = c.has(C::PHASE_ORDER) ? c.encoder_dir : board_config.encoder_dir;
-    s.phase_mode = c.has(C::PHASE_ORDER) ? c.phase_mode : board_config.phase_mode;
     s.position_zero = c.has(C::POSITION_ZERO) ? c.position_zero : 0;
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
         s.electrical_zero = c.electrical_zero;
@@ -164,7 +174,7 @@ void calibration_apply() {
 
 // What has been measured since the start, into the calibration: for cal_save
 void calibration_take() {
-    using C = CalibrationData;
+    using C = MotorCalibration;
     const auto& s = fast_loop.sensors;
     if (zero_known && BoardEncoder::absolute) {
         calibration_data.electrical_zero = s.electrical_zero;
@@ -179,7 +189,7 @@ void calibration_take() {
 // From the main loop, once an alignment has ended
 void alignment_done() {
     constexpr int32_t turn = BoardEncoder::cpr / static_cast<int32_t>(board_config.foc.num_poles);      // electrical
-    if (calibration_data.has(CalibrationData::ELECTRICAL_ZERO)) {
+    if (calibration_data.has(MotorCalibration::ELECTRICAL_ZERO)) {
         int32_t difference = (fast_loop.sensors.electrical_zero - calibration_data.electrical_zero) % turn;
         if (difference > turn / 2) difference -= turn;
         if (difference < -turn / 2) difference += turn;
@@ -231,7 +241,7 @@ void main_loop_sense() {
     for (int i = 0; i < 3; i++) {
         s.bias[i] = s.bias[i] + alpha * (s.zero_reading(i) - s.bias[i]);
         bad |= fabsf2(s.bias[i]) > board_config.bias_max;
-        if (calibration_data.has(CalibrationData::CURRENT_BIAS)) bad |= fabsf2(s.bias[i] - calibration_data.current_bias[i]) > change_max;
+        if (calibration_data.has(MotorCalibration::CURRENT_BIAS)) bad |= fabsf2(s.bias[i] - calibration_data.current_bias[i]) > change_max;
     }
     if (bad && supervisor.phase != SupervisorPhase::WAIT) bias_fault = true;
 }
@@ -315,8 +325,19 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 #define READ(name, value)         text_float(name, [] { return static_cast<float>(value); })
 #define READ_INT(name, value)     text_int(name, [] { return static_cast<int64_t>(value); })
 #define FAST_STATUS(name, member) text_float(name, [] { return static_cast<float>(fast_loop.get_status().member); })
+#define CALIBRATION_INT(name, member, bit) \
+    text_int(name, [] { return static_cast<int64_t>(calibration_data.member); }, [](int64_t v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
+#define CALIBRATION_FLOAT(name, member, bit) \
+    text_float(name, [] { return calibration_data.member; }, [](float v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
 constexpr TextVariable text_variables[] = {
-    CALIBRATION_TEXT_VARIABLES(calibration_data, Calibration),
+    // the calibration: setting one marks it as valid
+    CALIBRATION_INT("cal_electrical_zero", electrical_zero, ELECTRICAL_ZERO),
+    CALIBRATION_INT("cal_position_zero", position_zero, POSITION_ZERO),
+    CALIBRATION_FLOAT("cal_ia_bias", current_bias[0], CURRENT_BIAS),
+    CALIBRATION_FLOAT("cal_ib_bias", current_bias[1], CURRENT_BIAS),
+    CALIBRATION_FLOAT("cal_ic_bias", current_bias[2], CURRENT_BIAS),
+    text_int("cal_valid", [] { return static_cast<int64_t>(calibration_data.valid); }, [](int64_t v) { calibration_data.valid = v; }),
+    READ_INT("cal_sequence", Calibration::sequence()),
 
     // the current controllers
     TUNE("ikp", fast_loop.controller.pi_q().kp),
@@ -396,6 +417,8 @@ constexpr TextVariable text_variables[] = {
 #undef READ
 #undef READ_INT
 #undef FAST_STATUS
+#undef CALIBRATION_INT
+#undef CALIBRATION_FLOAT
 
 void text_request(const char* request, TextOut& out) {
     static bool bootloader_at_reset;

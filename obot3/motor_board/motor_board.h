@@ -57,9 +57,9 @@ struct MotorBoardConfig {
     FOCParam foc{};
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
-    // in use as long as the board's calibration doesn't say it
-    int8_t encoder_dir = 1, phase_mode = 1;
-    float current_gain[3] = {1, 1, 1};
+    int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
+    int8_t phase_mode = 1;                  // -1: two motor wires swapped
+    float current_gain[3] = {1, 1, 1};      // what corrects the nominal gain of each current sensor
 };
 
 constexpr uint32_t pwm_frequency_hz = 50'000;
@@ -319,6 +319,8 @@ struct BoardFastLoopSensors {
     static constexpr float adc_gain = -3.3f / 4096 / (board_config.shunt * drv8323::csa_gain(board_config.gate_driver));   // A per count from mid scale
     static constexpr int32_t cpr = BoardEncoder::cpr, rollover = BoardEncoder::rollover;    // the position wraps at +-rollover counts
     static constexpr float rad_per_count = 2 * std::numbers::pi_v<float> / cpr;
+    static constexpr float gain[3] = {adc_gain * board_config.current_gain[0], adc_gain * board_config.current_gain[1], adc_gain * board_config.current_gain[2]};
+    static constexpr int32_t dir = board_config.encoder_dir, phase_mode = board_config.phase_mode;
     // half an electrical revolution lies between where a positive phase lock current holds the rotor and the zero
     static constexpr int32_t electrical_zero_offset = cpr / static_cast<int32_t>(board_config.foc.num_poles) / 2;
 
@@ -352,10 +354,8 @@ struct BoardFastLoopSensors {
     BoardEncoder encoder{};
     int32_t wrapped = 0;
     // from the board's calibration, or measured at the start
-    float gain[3] = {adc_gain * board_config.current_gain[0], adc_gain * board_config.current_gain[1], adc_gain * board_config.current_gain[2]};
     float bias[3] = {};
     int32_t electrical_zero = 0, position_zero = 0;
-    int32_t dir = board_config.encoder_dir, phase_mode = board_config.phase_mode;
     float vbus = 24;                                // filtered, by the main loop
 };
 

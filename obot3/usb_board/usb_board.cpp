@@ -84,8 +84,13 @@ void clock_config() {
 
 // ------------------------------------------------------------- calibration
 
-// The last 32K of the flash, behind the parameters (0x08060000) and the
-// obot_g474 firmware's calibration (0x08070000)
+// This project's: two values to test with, that could be a sensor's
+struct BoardCalibration {
+    static constexpr uint16_t id = 1;
+    int32_t zero = 0;
+    float gain = 1;
+};
+
 struct BoardFlash {
     static const uint8_t* at(uint32_t address) { return reinterpret_cast<const uint8_t*>(address); }
     static uint32_t erase(uint32_t address) {
@@ -102,8 +107,9 @@ struct BoardFlash {
         return errors;
     }
 };
-using Calibration = CalibrationStore<BoardFlash, 0x08078000, 0x08079000>;
-CalibrationData calibration_data;
+// At the end of the flash, 4K apart: a page is 2K or 4K
+using Calibration = CalibrationStore<BoardCalibration, BoardFlash, 0x08080000 - CALIBRATION_SIZE, 0x08080000 - CALIBRATION_SIZE + 0x1000>;
+BoardCalibration calibration_data;
 bool calibration_allowed() { return true; }     // the motor is off here
 
 // --------------------------------------------------------------------- usb
@@ -149,7 +155,9 @@ void usb_isr() { USBPort::interrupt(usb); }
 volatile uint32_t background_cycles_max;
 
 constexpr TextVariable text_variables[] = {
-    CALIBRATION_TEXT_VARIABLES(calibration_data, Calibration),
+    text_int("cal_zero", [] { return static_cast<int64_t>(calibration_data.zero); }, [](int64_t v) { calibration_data.zero = v; }),
+    text_float("cal_gain", [] { return calibration_data.gain; }, [](float v) { calibration_data.gain = v; }),
+    text_int("cal_sequence", [] { return static_cast<int64_t>(Calibration::sequence()); }),
     text_int("usb_errors", [] { return static_cast<int64_t>(USBPort::errors); }),
     text_int("usb_resets", [] { return static_cast<int64_t>(USBPort::resets); }),
     text_int("commands", [] { return static_cast<int64_t>(commands); }),

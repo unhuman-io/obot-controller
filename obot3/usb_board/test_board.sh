@@ -65,21 +65,17 @@ python3 "$here/test_usb_device.py" "$path" || failures=1    # the rest can still
 
 echo "--- calibration"
 expect cal_erase ok
-expect cal_valid 0
+expect cal_zero 0
 expect cal_load "no calibration"
-ask cal_electrical_zero=-123456 > /dev/null
-ask cal_ib_gain=0.975 > /dev/null
-ask cal_encoder_dir=-1 > /dev/null
-expect cal_valid 25
+ask cal_zero=-123456 > /dev/null
+ask cal_gain=0.975 > /dev/null
 expect cal_save ok
 expect cal_sequence 1
-ask cal_electrical_zero=5 > /dev/null
+ask cal_zero=5 > /dev/null
 expect cal_load ok
 check() { # sequence
-    expect cal_electrical_zero -123456
-    expect cal_ib_gain 0.975
-    expect cal_encoder_dir -1
-    expect cal_valid 25
+    expect cal_zero -123456
+    expect cal_gain 0.975
     expect cal_sequence "$1"
 }
 check 1
@@ -88,9 +84,9 @@ expect cal_sequence 1 # nothing new: not written
 echo "--- calibration after a load of this firmware"
 load
 check 1
-ask cal_electrical_zero=-123457 > /dev/null
+ask cal_zero=-123457 > /dev/null
 expect cal_save ok
-ask cal_electrical_zero=-123456 > /dev/null
+ask cal_zero=-123456 > /dev/null
 expect cal_save ok
 echo "--- calibration after a load of $(basename "$other")"
 "$other" -p "$path" > "$tmp/other" 2>&1 || { cat "$tmp/other"; fail "load of the other firmware"; }

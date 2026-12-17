@@ -16,6 +16,23 @@ static int checks, failures;
         } \
     } while (0)
 
+struct CalibrationData {
+    static constexpr uint16_t id = 7;
+    uint32_t valid = 0;
+    int32_t electrical_zero = 0;
+    float current_gain[3] = {1, 1, 1};
+    int8_t encoder_dir = 1;
+    int8_t reserved[3] = {};
+    uint32_t more[2] = {};
+    bool operator==(const CalibrationData&) const = default;
+};
+static_assert(sizeof(CalibrationData) == 32);
+struct OtherProject {
+    static constexpr uint16_t id = 8;
+    float number = 5;
+    uint32_t reserved = 0;
+};
+
 constexpr uint32_t page_size = 4096, base = 0x08078000, page_a = base, page_b = base + page_size;
 
 // steps_left: erases and double words until the power fails, and from there on
@@ -64,11 +81,12 @@ struct Flash {
         return 0;
     }
 };
-using Store = CalibrationStore<Flash, page_a, page_b>;
+using Store = CalibrationStore<CalibrationData, Flash, page_a, page_b>;
+using OtherStore = CalibrationStore<OtherProject, Flash, page_a, page_b>;
 
 static CalibrationData example(int n) {
     CalibrationData d;
-    d.valid = CalibrationData::ELECTRICAL_ZERO | CalibrationData::CURRENT_GAIN;
+    d.valid = 9;
     d.electrical_zero = 1000 * n;
     d.current_gain[1] = 0.975f;
     d.encoder_dir = -1;
@@ -95,7 +113,7 @@ int main() {
 
     // the power fails at every step of a save, in both pages: the old data or the new, never anything else
     for (int round = 0; round < 2; round++) {
-        for (int steps = 0; steps < 10; steps++) {
+        for (int steps = 0; steps < 9; steps++) {
             Flash::blank();
             for (int n = 0; n <= round; n++) Store::save(example(n));
             Flash::steps_left = steps;
@@ -104,8 +122,8 @@ int main() {
             Flash::broken_reads = 0;
             CHECK(Store::load(data));
             CHECK(data == example(round) || data == example(7));
-            CHECK((data == example(7)) == (steps == 9));        // an erase, 7 double words, and one more not to be cut off in the last
-            if (steps != 8) CHECK(Flash::broken_reads == 0);    // 8: in the word with the magic itself
+            CHECK((data == example(7)) == (steps == 8));        // an erase, 6 double words, and one more not to be cut off in the last
+            if (steps != 7) CHECK(Flash::broken_reads == 0);    // 7: in the word with the magic itself
             CHECK(Store::save(example(8)) == CalibrationResult::OK && Store::load(data) && data == example(8));
         }
     }
@@ -122,7 +140,7 @@ int main() {
     }
 
     // a bit that has changed
-    for (int at : {4, 8, 12, 16, 55}) {
+    for (int at : {4, 6, 8, 12, 16, 47}) {
         Flash::blank();
         Store::save(example(1));
         Store::save(example(2));
@@ -140,7 +158,7 @@ int main() {
         uint8_t bytes[80] = {};
         const CalibrationData e = example(3);
         std::memcpy(bytes, &e, sizeof(e));
-        const uint32_t head[2] = {length, 41};
+        const uint32_t head[2] = {static_cast<uint32_t>(length | CalibrationData::id << 16), 41};
         const uint32_t crc = calibration_record_crc(reinterpret_cast<const uint8_t*>(head), bytes, length);
         std::memcpy(Flash::memory, &calibration_magic, 4);
         std::memcpy(Flash::memory + 4, head, 8);
@@ -151,10 +169,20 @@ int main() {
         CHECK(Store::save(data) == CalibrationResult::OK && Store::sequence() == 42);
     }
 
+    // another project's firmware on the board: its data is none of this one's, either way
+    Flash::blank();
+    Store::save(example(1));
+    Store::save(example(2));
+    OtherProject other{.number = 1};
+    CHECK(!OtherStore::load(other) && other.number == 5 && OtherStore::sequence() == 0);
+    other.number = 3;
+    CHECK(OtherStore::save(other) == CalibrationResult::OK && OtherStore::load(other) && other.number == 3);
+    CHECK(!Store::load(data) || data == example(2) || data == example(1));
+
     // the sequence goes around
     Flash::blank();
     Store::save(example(1));
-    uint32_t head[2] = {sizeof(CalibrationData), 0xFFFFFFFF};
+    uint32_t head[2] = {sizeof(CalibrationData) | CalibrationData::id << 16, 0xFFFFFFFF};
     const uint32_t crc = calibration_record_crc(reinterpret_cast<const uint8_t*>(head), Flash::memory + 16, sizeof(CalibrationData));
     std::memcpy(Flash::memory + 4, head, 8);
     std::memcpy(Flash::memory + 12, &crc, 4);

@@ -3,59 +3,48 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <type_traits>
 
 export module calibration;
 
 export {
-// What belongs to one board and the motor it is wired to, and so is in no
-// file of this repository: measured there, kept in its flash, and not touched
-// by a load of firmware or parameters.
+// What is measured on one board, and so is in no file of this repository: kept
+// in the end of its flash, which a load of firmware doesn't touch. Everything
+// that is known when the firmware is built stays in the firmware.
+//
+// What there is to keep is the project's to say, with a struct of its own:
+//
+//     struct MyCalibration {
+//         static constexpr uint16_t id = 1;   // another number for every project
+//         uint32_t valid = 0;                 // ...
+//     };
+//
+// The project also keeps the end of the flash free of its code, see
+// add_calibration() in obot3/CMakeLists.txt.
 //
 // Two flash pages hold it, a record in each:
 //
-//     "OBC1" | length of the data (2), 0 (2) | sequence (4) | CRC-32 (4) | data, filled up with 0xFF to double words
+//     "OBC1" | length of the data (2), id (2) | sequence (4) | CRC-32 (4) | data
 //
-// little endian; the CRC (zlib's) is of the length, the sequence and the
-// data. The record with the higher sequence is the one that counts. A save
+// little endian; the CRC (zlib's) is of the length, the id, the sequence and
+// the data. The record with the higher sequence is the one that counts. A save
 // writes the other page, so the power may fail at any point of it: what was
-// there before still is, until the new record is complete.
+// there before still is, until the new record is complete. A record with
+// another project's id is none.
 //
-// The data is a struct that only grows at its end. A record of an earlier
-// firmware is shorter, and the rest keeps its default; one of a later firmware
-// is longer, and the rest is not read.
+// The struct only grows at its end. A record of an earlier firmware is
+// shorter, and the rest keeps its default; one of a later firmware is longer,
+// and the rest is not read.
 
-struct CalibrationData {
-    enum Valid : uint32_t {
-        ELECTRICAL_ZERO = 1 << 0,
-        POSITION_ZERO   = 1 << 1,
-        CURRENT_BIAS    = 1 << 2,
-        CURRENT_GAIN    = 1 << 3,
-        PHASE_ORDER     = 1 << 4,
-    };
-    uint32_t valid = 0;                     // the ones that have been set
-    int32_t electrical_zero = 0;            // motor encoder counts where a phase lock holds the rotor
-    int32_t position_zero = 0;              // motor encoder counts where the position is 0
-    float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
-    float current_gain[3] = {1, 1, 1};      // the factors that correct the nominal gain of each
-    int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
-    int8_t phase_mode = 1;                  // -1: two motor wires swapped
-    uint16_t reserved = 0;
-
-    constexpr bool has(Valid which) const { return (valid & which) != 0; }
-    bool operator==(const CalibrationData&) const = default;
-};
-static_assert(sizeof(CalibrationData) == 40, "only add to the end, in multiples of 4 bytes");
-
-struct CalibrationRecord {
-    uint32_t magic;
-    uint16_t length, zero;
-    uint32_t sequence;
-    uint32_t crc;
-    CalibrationData data;
-};
-static_assert(offsetof(CalibrationRecord, data) == 16 && sizeof(CalibrationRecord) % 8 == 0);
 inline constexpr uint32_t calibration_magic = 0x3143424F;       // "OBC1"
 inline constexpr uint32_t calibration_length_max = 1024;        // of a later firmware's data
+
+struct CalibrationHeader {
+    uint32_t magic;
+    uint16_t length, id;
+    uint32_t sequence, crc;
+};
+static_assert(sizeof(CalibrationHeader) == 16);
 
 constexpr uint32_t calibration_crc32(const uint8_t* data, uint32_t length, uint32_t crc = 0) {
     crc = ~crc;
@@ -78,13 +67,15 @@ enum class CalibrationResult : uint8_t { OK,
 //   erase(address)             the page at the address. 0, or error flags
 //   program(address, low, high)    a double word. 0, or error flags
 // page_a and page_b are the addresses of the two pages.
-template <typename Flash, uint32_t page_a, uint32_t page_b>
+template <typename Data, typename Flash, uint32_t page_a, uint32_t page_b>
 class CalibrationStore {
     static_assert(page_a % 8 == 0 && page_b % 8 == 0 && page_a != page_b);
+    static_assert(std::is_trivially_copyable_v<Data> && sizeof(Data) % 8 == 0 && sizeof(Data) <= calibration_length_max,
+                  "the data is written as it is, in double words");
 
  public:
     // False if there is no record: data is the default then
-    static bool load(CalibrationData& data) {
+    static bool load(Data& data) {
         data = {};
         const uint32_t page = newest();
         if (page == 0) return false;
@@ -102,13 +93,16 @@ class CalibrationStore {
     // The flash is busy for an erase and a few writes, 25 ms, and the cpu
     // waits where it needs the flash meanwhile: not with a motor running.
     // Data that is already what is stored writes nothing.
-    static CalibrationResult save(const CalibrationData& data) {
+    static CalibrationResult save(const Data& data) {
         const uint32_t current = newest();
         if (current != 0 && header(current).length == sizeof(data) && std::memcmp(Flash::at(current + data_offset), &data, sizeof(data)) == 0) {
             return CalibrationResult::OK;
         }
-        CalibrationRecord record{calibration_magic, sizeof(data), 0, current == 0 ? 1 : header(current).sequence + 1, 0, data};
-        record.crc = calibration_record_crc(reinterpret_cast<const uint8_t*>(&record.length), reinterpret_cast<const uint8_t*>(&record.data), sizeof(data));
+        struct Record {
+            CalibrationHeader header;
+            Data data;
+        } record{{calibration_magic, sizeof(data), Data::id, current == 0 ? 1 : header(current).sequence + 1, 0}, data};
+        record.header.crc = calibration_record_crc(reinterpret_cast<const uint8_t*>(&record.header.length), reinterpret_cast<const uint8_t*>(&record.data), sizeof(data));
         const uint32_t page = current == page_a ? page_b : page_a;
         if (Flash::erase(page) != 0) return CalibrationResult::FLASH_ERROR;
         // The double word with the magic is the last one. Without it nothing
@@ -136,12 +130,8 @@ class CalibrationStore {
     }
 
  private:
-    static constexpr uint32_t data_offset = offsetof(CalibrationRecord, data);
-    struct Header {
-        uint32_t magic;
-        uint16_t length, zero;
-        uint32_t sequence, crc;
-    };
+    static constexpr uint32_t data_offset = sizeof(CalibrationHeader);
+    using Header = CalibrationHeader;
     static Header header(uint32_t page) {
         Header h;
         std::memcpy(&h, Flash::at(page), sizeof(h));
@@ -152,7 +142,7 @@ class CalibrationStore {
         std::memcpy(&magic, Flash::at(page), sizeof(magic));
         if (magic != calibration_magic) return false;
         const Header h = header(page);
-        if (h.length == 0 || h.length > calibration_length_max) return false;
+        if (h.id != Data::id || h.length == 0 || h.length > calibration_length_max) return false;
         return h.crc == calibration_record_crc(Flash::at(page) + offsetof(Header, length), Flash::at(page + data_offset), h.length);
     }
     // 0: neither page has a record

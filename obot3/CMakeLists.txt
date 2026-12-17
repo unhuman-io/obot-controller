@@ -58,3 +58,12 @@ target_link_options(obot3_bootloader.elf PRIVATE -nostartfiles -Wl,--defsym=BOOT
     "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/obot3_bootloader.map")
 add_custom_command(TARGET obot3_bootloader.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_bootloader.bin)
+
+# An obot_g474 motor board on USB with its motor off, see usb_board/usb_board.cpp.
+# The .bin is loaded at 0x08000000 with dfu-util.
+add_obot3_target(obot3_usb_board device_stm32g474 usb_board usb_board/usb_board.cpp)
+target_sources(obot3_usb_board.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
+    usb/usb_device.cppm calibration/calibration.cppm)
+target_compile_definitions(obot3_usb_board.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
+add_custom_command(TARGET obot3_usb_board.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_usb_board.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_board.bin)

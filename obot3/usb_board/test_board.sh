@@ -60,7 +60,8 @@ expect name usb_board
 "$here/../../scripts/test_long_request.sh" -u -p "$path" || fail "long requests, user space"
 
 echo "--- usb device"
-python3 "$here/test_usb_device.py" "$path" || fail "usb device"
+failures=0
+python3 "$here/test_usb_device.py" "$path" || failures=1    # the rest can still be tested
 
 echo "--- calibration"
 expect cal_erase ok
@@ -102,5 +103,6 @@ ask reset > /dev/null
 sleep 3
 check 3
 expect cal_erase ok
+[ $failures -eq 0 ] || fail "usb device"
 echo "usb board: ok"
 status=0

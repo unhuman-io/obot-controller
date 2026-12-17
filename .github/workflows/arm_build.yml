@@ -309,6 +309,7 @@ jobs:
         CAN_IF=can1 obot3/tmotor_driver/test_can.sh 1 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_tmotor_driver.bin"
 
     - name: test obot3 usb
+      if: ${{ !cancelled() }}   # it needs none of the tests before it, only the packages
       run: |
         set -x
         # obot3 on the MR0 board, motor off, and the board's own firmware again afterwards

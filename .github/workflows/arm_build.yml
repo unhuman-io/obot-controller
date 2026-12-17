@@ -110,7 +110,7 @@ jobs:
       run: |
         git config --global --add safe.directory '*'
         cmake --preset ${{ matrix.toolchain }}
-        cmake --build --preset ${{ matrix.toolchain }} -t obot3_tmotor_driver.elf -t obot3_tmotor_driver_release.elf -t obot3_bootloader.elf -t obot3_usb_board.elf -t obot3_wheel_left.elf -t obot3_wheel_right.elf -t obot3_motor_enc.elf
+        cmake --build --preset ${{ matrix.toolchain }} -t obot3_tmotor_driver.elf -t obot3_tmotor_driver_release.elf -t obot3_bootloader.elf -t obot3_usb_board.elf -t obot3_wheel_left.elf -t obot3_wheel_right.elf -t obot3_motor_enc.elf -t obot3_motor_9.elf
     - name: Archive obot3 tmotor_driver ${{ matrix.toolchain }}
       uses: actions/upload-artifact@main
       with:
@@ -130,6 +130,8 @@ jobs:
           build/${{ matrix.toolchain }}/obot3/obot3_wheel_right.bin
           build/${{ matrix.toolchain }}/obot3/obot3_motor_enc.elf
           build/${{ matrix.toolchain }}/obot3/obot3_motor_enc.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9.bin
 
   test-obot3-control:
     timeout-minutes: 5
@@ -326,8 +328,8 @@ jobs:
       if: ${{ !cancelled() }}
       run: |
         set -x
-        # the right wheel's firmware on the MR1 board, which has an iC-PZ and no motor
-        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh encoder 1-3.5 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_wheel_right.bin" motor_pz2/load_motor_pz2.sh
+        # the wheels' firmware on the motor_9 board, which has an iC-PZ and no motor
+        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh encoder 1-3.4.3 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_9.bin" motor_9/load_motor_9.sh
 
     - name: test obot3 motor
       if: ${{ !cancelled() }}

@@ -10,6 +10,7 @@ using BoardEncoder = QuadratureEncoder<2048>;
 constexpr MotorBoardConfig board_config = {
     .name = "obot3_motor_enc",
     .shunt = .005f,
+    .gate_driver_answers = false,           // reads 0 on this board, for the obot_g474 firmware too
     .foc = {
         .num_poles = 1,
         .pi_d = {.kp = 7, .ki = .5f, .ki_limit = 8, .command_max = 10},

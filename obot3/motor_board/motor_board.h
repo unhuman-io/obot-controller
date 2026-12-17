@@ -53,6 +53,7 @@ struct MotorBoardConfig {
         .csa_gain = drv8323::CSAGain::X10,
         .sense_level = drv8323::SenseLevel::V_0_25,
     };
+    bool gate_driver_answers = true;        // false: a board whose gate driver can not be read, so its settings are not checked
     float bias_max = 5;                     // A: a current sensor whose zero is farther off than this is broken
     FOCParam foc{};
     MotorControllerParam controller{};      // its rollover is the encoder's
@@ -325,7 +326,6 @@ struct BoardFastLoopSensors {
     static constexpr int32_t electrical_zero_offset = cpr / static_cast<int32_t>(board_config.foc.num_poles) / 2;
 
     BoardMeasurement update() {
-        encoder.start();
         BoardMeasurement m;
         m.timestamp = get_clock();
         m.i_a = gain[0] * (static_cast<int32_t>(adc_read_injected<3>(0)) - 2048) - bias[0];
@@ -339,6 +339,7 @@ struct BoardFastLoopSensors {
         m.motor_position = dir * rad_per_count * wrap1(wrapped - position_zero, rollover);
         m.motor_velocity = dir * rad_per_count * pwm_frequency_hz * difference;
         m.motor_electrical_position = phase_mode * rad_per_count * (wrapped - electrical_zero - electrical_zero_offset);
+        encoder.start();        // the next one
         return m;
     }
     void feedback(const FOCStatus& foc) {

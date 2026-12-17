@@ -4,12 +4,13 @@
 //   absolute           the count says the rotor's angle after a power up, so a stored electrical zero holds
 //   pins(init)         its pins, at compile time
 //   init()             at the start, before the interrupts. False: it is not there
-//   start(), finish()  a reading, in the fast loop: the counts since the last one
+//   start(), finish()  a reading: the counts since the last one. The fast loop takes the one
+//                      that it started the last time, so it never waits, and the position
+//                      is 20 us old
 //   fault()            the position can not be relied on
 
 // The iC-Haus ones on SPI3: 8 bit frames at pclk / 16 = 10.6 MHz by DMA1
-// channels 1 and 2. A frame with the position takes 4 us, of which the fast loop
-// uses the first one for the currents.
+// channels 1 and 2. A frame with the position takes 4 us.
 template <IcHausType type, char port, int pin, IcHausDisk disk = IcHausDisk::DEFAULT>
 struct IcHausEncoder {
     using Bus = SPIBus<3, 1, 2>;

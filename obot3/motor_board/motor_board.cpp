@@ -501,6 +501,21 @@ GlobalTask<void, 2, 160> system_task(CycleScheduler& sched) {
     }
 }
 
+// The settings into the gate driver and back: a bit for every register that
+// doesn't have its value. 0.4 ms. drv8323::config_async is for a start that comes once.
+uint32_t gate_driver_configure() {
+    static constexpr uint16_t regs[] = {drv8323::get_reg(board_config.gate_driver, 0), drv8323::get_reg(board_config.gate_driver, 1),
+                                        drv8323::get_reg(board_config.gate_driver, 2), drv8323::get_reg(board_config.gate_driver, 3),
+                                        drv8323::get_reg(board_config.gate_driver, 4)};
+    uint32_t errors = 0;
+    for (uint32_t n = 0; n < std::size(regs); n++) {
+        const uint8_t address = drv8323::driver_control_addr + n;
+        drv8323::write<GateDriverIO>(address, regs[n]);
+        if (drv8323::read<GateDriverIO>(address) != regs[n]) errors |= 1u << n;
+    }
+    return errors;
+}
+
 // The gate driver gets its settings when the bus voltage is there, at the
 // start and whenever it comes back: without it they are lost
 GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
@@ -519,9 +534,11 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
         }
         if (!gate_driver_ready && good >= 10) {
             supervisor.driver_clear_request = false;
-            const uint32_t errors = co_await drv8323::config_async<board_config.gate_driver, GateDriverIO>(sched);
+            GateDriverIO::enable(true);
+            co_await sched.async_delay_us(10'000);      // its wake up
+            const uint32_t errors = gate_driver_configure();
             gate_driver_errors = errors;
-            if (errors == 0) {
+            if (errors == 0 || !board_config.gate_driver_answers) {
                 gate_driver_ready = true;
             } else {
                 drv8323::disable<GateDriverIO>();
@@ -591,6 +608,7 @@ void pin_config() {
     Calibration::load(calibration_data);
     calibration_apply();
     encoder_ok = BoardEncoder::init();
+    fast_loop.sensors.encoder.start();
     USBPort::start();
     usb.reset();
     device_hrtim_config<board_hrtim_init>();

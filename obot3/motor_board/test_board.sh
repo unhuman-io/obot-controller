@@ -31,9 +31,9 @@ dfu-util -a0 -s 0x8000000 -D "$bin" -p "$path" > "$tmp/load" 2>&1 || { cat "$tmp
 dfu-util -a0 -s 0x8000000:8:leave -U "$tmp/leave" -p "$path" >> "$tmp/load" 2>&1
 for _ in $(seq 20); do
     sleep 0.5
-    motor_util -p "$path" --list-names-only > "$tmp/name" 2> /dev/null && grep -q "^\(obot3_motor_enc\|wr\|wl\)$" "$tmp/name" && break
+    motor_util -p "$path" --list-names-only > "$tmp/name" 2> /dev/null && grep -q "^\(obot3_motor_enc\|obot3_motor_9\|wr\|wl\)$" "$tmp/name" && break
 done
-if ! grep -q "^\(obot3_motor_enc\|wr\|wl\)$" "$tmp/name"; then
+if ! grep -q "^\(obot3_motor_enc\|obot3_motor_9\|wr\|wl\)$" "$tmp/name"; then
     cat "$tmp/load" "$tmp/name"
     dfu-util -l
     echo "FAILED: the board does not run the firmware"

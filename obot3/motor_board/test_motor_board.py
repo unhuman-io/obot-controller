@@ -2,7 +2,7 @@
 """A motor_board firmware on a board of the test rack, over USB.
 
     test_motor_board.py motor 1-3.1       obot3_motor_enc: a motor that turns freely
-    test_motor_board.py encoder 1-3.5     obot3_wheel_right: its encoder, without a motor
+    test_motor_board.py encoder 1-3.4.3   obot3_motor_9: an iC-PZ, without a motor
 
 Uses the python module of motor-realtime. Every failure is printed, and the
 motor is off at the end.
@@ -78,7 +78,7 @@ def test_motor(b):
     if started is None:
         return
     check("no error", b.integer("error") == 0, hex(b.integer("error")))
-    check("gate driver", b.integer("drv_errors") == 0 and b.integer("drv_fault") == 0)
+    check("gate driver", b.integer("drv_ready") == 1 and b.integer("drv_fault") == 0)
     check("one alignment", b.integer("alignments") == 1, b.text("alignments"))
     for phase in "abc":
         check(f"i{phase} without a command, A", abs(b.number(f"i{phase}")) < 0.5, b.text(f"i{phase}"))

@@ -80,6 +80,7 @@ add_custom_command(TARGET obot3_usb_board.elf POST_BUILD
 # The obot_g474 motor board with a motor, on USB, see motor_board/motor_board.cpp:
 #   obot3_wheel_left, obot3_wheel_right     the robot's wheels
 #   obot3_motor_enc                         the motor of the test rack
+#   obot3_motor_9                           the iC-PZ of the test rack
 # The .bin is loaded at 0x08000000 with dfu-util.
 function(add_motor_board name config)
     add_obot3_target(${name} device_stm32g474 motor_board/${config} motor_board/motor_board.cpp)
@@ -94,3 +95,4 @@ endfunction()
 add_motor_board(obot3_wheel_left wheel_left)
 add_motor_board(obot3_wheel_right wheel_right)
 add_motor_board(obot3_motor_enc motor_enc)
+add_motor_board(obot3_motor_9 motor_9)

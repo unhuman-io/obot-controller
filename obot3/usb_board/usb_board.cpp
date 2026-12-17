@@ -4,8 +4,8 @@
 #include <iterator>
 #include "../motorlib/task.h"   // device header first: the device.* modules carry it in their global module fragment
 #include "../motorlib/motor_messages/motor_messages.h"
-#include "../motorlib/long_request.h"
 #include "text_api.h"
+#include "usb/usb_text.h"
 #include "calibration/calibration_text.h"
 import device.rcc_init;
 import device.gpio_init;
@@ -112,13 +112,6 @@ char serial_number[13];
 extern const USBApplication usb_application;
 constinit USBDevice<USBPort, usb_application> usb;
 
-// From the interrupt to the background, which is a packet behind at the most:
-// a host waits for the answer to one before it sends the next
-struct {
-    uint8_t data[64];
-    uint32_t length;
-    volatile bool pending;
-} text_packet;
 volatile uint32_t host_timestamp, commands;
 volatile bool reset_request, bootloader_request;
 
@@ -134,10 +127,7 @@ constexpr USBApplication usb_application = {
             default: return "";
         }
     },
-    .text = [](const uint8_t* data, uint32_t length) {
-        std::memcpy(text_packet.data, data, length);
-        text_packet.length = length;
-        text_packet.pending = true; },
+    .text = [](const uint8_t* data, uint32_t length) { usb_text_received(data, length); },
     .command = [](const uint8_t* data, uint32_t length) {
         if (length < sizeof(obot::MotorCommand)) return;
         obot::MotorCommand command;
@@ -202,62 +192,10 @@ void text_request(const char* request, TextOut& out) {
     }
 }
 
-char text_reply[MAX_API_DATA_SIZE];
-LongRequest long_request;
-
-// An answer that starts with a 0 is no text: it goes as a long packet, with a header in front
-void text_send(const char* data, uint32_t length) {
-    static struct {
-        APIControlPacket header;
-        char data[sizeof(APIControlPacket)];
-    } packet;
-    if (length == sizeof(packet.data) && data[0] == 0) {
-        packet.header = {.control_packet_id = 0, .type = LONG_PACKET, .long_packet = {.total_length = sizeof(packet.data), .packet_number = 1}};
-        std::memcpy(packet.data, data, length);
-        usb.send_text(&packet, sizeof(packet));
-    } else {
-        if (data != text_reply) std::memcpy(text_reply, data, length);
-        usb.send_text(text_reply, length);
-    }
-}
-
 // ------------------------------------------------------------------- tasks
 
 CycleScheduler sched;
 volatile uint32_t* const cpu_clock = &DWT->CYCCNT;
-
-// One request after the other. A reply that is still there when the next
-// request comes is one that its host has given up.
-GlobalTask<void, 1, 200> text_task(CycleScheduler& sched) {
-    while (true) {
-        co_await sched.when([] { return static_cast<bool>(text_packet.pending); });
-        while (!usb.cancel_text()) co_await sched.async_delay_us(USBPort::packet_time_us);
-        static char packet[65];
-        NVIC_DisableIRQ(USB_LP_IRQn);
-        const uint32_t length = text_packet.length;
-        std::memcpy(packet, text_packet.data, length);
-        text_packet.pending = false;
-        NVIC_EnableIRQ(USB_LP_IRQn);
-        packet[length] = 0;
-        bool answered = false;
-        const char* request = long_request.receive(packet, length, [&](const char* data, uint16_t size) {
-            text_send(data, size);
-            answered = true;
-        });
-        if (answered || (request != packet && request[0] == 0)) continue;
-        if (const uint32_t time_us = calibration_request_time_us(request); time_us != 0) {
-            // a packet of its own, which the host has to have before the cpu is busy
-            static APIControlPacket wait;
-            wait = {.control_packet_id = 0, .type = TIMEOUT_REQUEST, .timeout_request = {time_us}};
-            usb.send_text(&wait, sizeof(wait));
-            for (int i = 0; i < 100 && usb.text_busy(); i++) co_await sched.async_delay_us(100);
-            while (!usb.cancel_text()) co_await sched.async_delay_us(USBPort::packet_time_us);
-        }
-        TextOut out(text_reply, sizeof(text_reply));
-        text_request(request, out);
-        text_send(text_reply, out.length());
-    }
-}
 
 // 10 kHz: the status, of a motor that is off
 GlobalTask<void, 2, 160> status_task(CycleScheduler& sched) {
@@ -294,7 +232,7 @@ GlobalTask<void, 3, 96> system_task(CycleScheduler& sched) {
     }
 }
 
-auto text_task_instance = text_task(sched);
+auto text_task_instance = usb_text_task<USBPort>(sched, usb, text_request, calibration_request_time_us);
 auto status_task_instance = status_task(sched);
 auto system_task_instance = system_task(sched);
 

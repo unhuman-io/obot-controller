@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <algorithm>
 #include <algorithm>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -201,11 +202,10 @@ int main() {
     device.reset();
     CHECK(!read(0xA1, 3, 0, 6, b));                     // not configured yet
     CHECK(read(0x80, 6, 0x100, 18, b) && b.size() == 18 && b[8] == 0x93 && b[9] == 0x32);
+    CHECK((b[10] | b[11] << 8) != 0x0100);               // the motors': the usb_rt kernel driver would crash on it
     CHECK(write(0, 5, 17, {}) && Port::address == 17);
     CHECK(read(0x80, 6, 0x200, 255, b) && b.size() == 27 && b[2] == 27 && b[18] == 9 && b[19] == 0x21 && b[23] == 0 && b[24] == 8);
     CHECK(text(0) == "\x09" || text(0).size() == 1);
-    // an interface 0 without endpoints crashes the usb_rt kernel driver
-    for (std::size_t at = 0; at < b.size(); at += b[at]) CHECK(b[at + 1] != 4 || (b[at + 2] != 0 && b[at + 4] == 0));
     CHECK(text(3) == "206c36793032" && text(6) == "stall");
     CHECK(text(5) == "@Internal Flash /0x08000000/004*002Ka,252*002Kg/0x1FFF0000/001*028Ka");
     CHECK(write(0, 9, 1, {}) && device.configured() && write(1, 11, 0, {}));

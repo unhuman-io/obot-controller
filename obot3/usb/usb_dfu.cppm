@@ -5,6 +5,7 @@ module;
 #include <cstring>
 #include <initializer_list>
 #include <initializer_list>
+#include <initializer_list>
 
 export module usb.dfu;
 export import usb.control;
@@ -57,15 +58,17 @@ enum class DFUStatus : uint8_t {
 };
 
 inline constexpr uint32_t dfu_transfer_size = 2048;
-// The only interface, and not number 0: with the ids below the usb_rt kernel
-// driver takes an interface 0 for a motor's and looks at its endpoints without
-// asking whether there are any. A DFU interface has none, and that stops the
-// host's USB until it is started again.
-inline constexpr uint8_t dfu_interface = 1;
+inline constexpr uint8_t dfu_interface = 0;
+// Not the application's, 0x0100: the usb_rt kernel driver takes a device with
+// that for a motor and looks at its endpoints without asking whether there are
+// any. A DFU interface has none, and that stops the host's USB until it is
+// started again (unhuman-io/usb_rt_driver#26). A host that is to load boards
+// without being root needs a udev rule for this one.
+inline constexpr uint16_t dfu_vendor_id = 0x3293, dfu_product_id = 0x0101;
 
 inline constexpr std::array<uint8_t, 18> dfu_device_descriptor = {
     18, 1, 0x00, 0x02, 0, 0, 0, 64,
-    0x93, 0x32, 0x00, 0x01,                     // as the application: a host's access rules are for this id
+    usb_low(dfu_vendor_id), usb_high(dfu_vendor_id), usb_low(dfu_product_id), usb_high(dfu_product_id),
     0x00, 0x03,
     1, 2, 3, 1};
 inline constexpr std::array<uint8_t, 27> dfu_configuration_descriptor = {

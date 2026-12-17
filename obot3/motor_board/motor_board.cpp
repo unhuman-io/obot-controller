@@ -243,7 +243,7 @@ void main_loop_sense() {
         bad |= fabsf2(s.bias[i]) > board_config.bias_max;
         if (calibration_data.has(MotorCalibration::CURRENT_BIAS)) bad |= fabsf2(s.bias[i] - calibration_data.current_bias[i]) > change_max;
     }
-    if (bad && supervisor.phase != SupervisorPhase::WAIT) bias_fault = true;
+    if (bad && supervisor.current_zero_known) bias_fault = true;       // not while the filter still comes from its first reading
 }
 
 // --------------------------------------------------------------------- usb

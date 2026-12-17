@@ -108,6 +108,7 @@ int main() {
         f.set(r.in, true);
         r.run(dt);
         CHECK(r.mode() == obot::OPEN && r.supervisor.error().fault && (r.supervisor.error().all & f.bit));
+        CHECK(r.supervisor.fault_phase == SupervisorPhase::RUN && r.supervisor.fault_ticks > 6000);
         f.set(r.in, false);
         r.run(1);
         CHECK(r.mode() == obot::OPEN && r.supervisor.error().fault);        // it is gone, and still the host's to clear

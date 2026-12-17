@@ -67,6 +67,10 @@ class Supervisor {
         if (voltage_high) error_.bus_voltage_high = 1;
         if (in.init_failure) error_.init_failure = 1;
         if (is_new && host.mode_desired == obot::FAULT) error_.host_fault = 1;
+        if (!fault && error_.all != 0) {
+            fault_phase = phase;
+            fault_ticks = ticks_;
+        }
         fault = error_.all != 0;
 
         obot::MotorCommand command{};
@@ -123,6 +127,9 @@ class Supervisor {
     SupervisorPhase phase = SupervisorPhase::WAIT;
     bool fault = false, timed_out = false;
     bool current_zero_known = false;
+    // of the last fault: the phase that it came in, and the main loops since that began
+    SupervisorPhase fault_phase = SupervisorPhase::WAIT;
+    uint32_t fault_ticks = 0;
     float host_timeout = param.host_timeout;            // in use: can be changed while it runs
     volatile bool align_request = false;                // an alignment now, when the host has the motor open
     volatile bool aligned = false;                      // one has ended: taken back by who uses it

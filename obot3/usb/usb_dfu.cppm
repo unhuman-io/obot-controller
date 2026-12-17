@@ -4,6 +4,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <initializer_list>
 
 export module usb.dfu;
 export import usb.control;
@@ -56,6 +57,11 @@ enum class DFUStatus : uint8_t {
 };
 
 inline constexpr uint32_t dfu_transfer_size = 2048;
+// The only interface, and not number 0: with the ids below the usb_rt kernel
+// driver takes an interface 0 for a motor's and looks at its endpoints without
+// asking whether there are any. A DFU interface has none, and that stops the
+// host's USB until it is started again.
+inline constexpr uint8_t dfu_interface = 1;
 
 inline constexpr std::array<uint8_t, 18> dfu_device_descriptor = {
     18, 1, 0x00, 0x02, 0, 0, 0, 64,
@@ -64,7 +70,7 @@ inline constexpr std::array<uint8_t, 18> dfu_device_descriptor = {
     1, 2, 3, 1};
 inline constexpr std::array<uint8_t, 27> dfu_configuration_descriptor = {
     9, 2, 27, 0, 1, 1, 4, 0xC0, 50,
-    9, 4, 0, 0, 0, 0xFE, 1, 2, 5,               // DFU mode. Its string is the memory's layout
+    9, 4, dfu_interface, 0, 0, 0xFE, 1, 2, 5,   // DFU mode. Its string is the memory's layout
     9, 0x21, 0x0B, 0xFF, 0, usb_low(dfu_transfer_size), usb_high(dfu_transfer_size), 0x1A, 0x01};
 
 struct DFUStrings {
@@ -160,14 +166,14 @@ class DFUDevice {
                 configuration_ = r.value;
                 return control_.done();
             case in | to_interface:
-                if (!configured() || r.index != 0) return false;
+                if (!configured() || r.index != dfu_interface) return false;
                 if (r.request == GET_INTERFACE) return reply_bytes({0});
                 return r.request == GET_STATUS && reply_bytes({0, 0});
             case to_interface:
-                return configured() && r.index == 0 && r.value == 0 && r.request == SET_INTERFACE && control_.done();
+                return configured() && r.index == dfu_interface && r.value == 0 && r.request == SET_INTERFACE && control_.done();
             case in | of_class | to_interface:
             case of_class | to_interface:
-                if (!configured() || r.index != 0) return false;
+                if (!configured() || r.index != dfu_interface) return false;
                 return dfu(r) || stalled();
         }
         return false;

@@ -60,6 +60,7 @@ class Board:
 
 def show_board(b):
     b.show("vbus", "3v3", "Tmicro", "phase", "error", "drv_errors", "drv_ready", "drv_fault")
+    b.show("fault_phase", "fault_time")
     b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "id", "iq")
     b.show("menc", "electrical_zero", "zero_known", "alignments", "encoder_ok")
     b.show("t_exec_fastloop", "t_exec_fastloop_max", "t_period_fastloop", "t_exec_mainloop", "t_exec_mainloop_max")

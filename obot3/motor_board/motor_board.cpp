@@ -395,6 +395,8 @@ constexpr TextVariable text_variables[] = {
     // the supervisor: 0 waits for supply, gate driver and encoder, 1 current zero, 2 aligns, 3 runs
     READ_INT("phase", supervisor.phase),
     READ_INT("error", supervisor.error().all),
+    READ_INT("fault_phase", supervisor.fault_phase),        // of the last fault, and how long after its start, s
+    READ("fault_time", static_cast<float>(supervisor.fault_ticks) / main_loop_frequency_hz),
     READ_INT("mode", main_loop.controller.status.read().flags.mode),
     TUNE("host_timeout", supervisor.host_timeout),      // s, 0: none
     READ_INT("drv_errors", gate_driver_errors),

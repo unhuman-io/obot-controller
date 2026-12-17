@@ -83,7 +83,7 @@ motor_util -p "$path" -l
 if [ "$kind" == motor ]; then
     echo "--- the bootloader"
     dfu-util -e -p "$path" > /dev/null 2>&1
-    wait_for 10 "3293:0100.*Internal Flash" || { dfu-util -l; fail "no bootloader after a detach"; }
+    wait_for 10 "DFU: .3293:0100.*Internal Flash" || { dfu-util -l; fail "no bootloader after a detach"; }
     listed "Internal Flash"
     for _ in 1 2 3; do
         start=$(date +%s%N)

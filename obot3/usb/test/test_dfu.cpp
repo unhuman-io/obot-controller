@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <algorithm>
 #include <algorithm>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -104,7 +105,7 @@ static void setup(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
 }
 // The loop of the bootloader runs in between
 static bool read(uint8_t type, uint8_t request, uint16_t value, uint16_t length, Bytes& data) {
-    setup(type, request, value, 0, length);
+    setup(type, request, value, type & 1 ? dfu_interface : 0, length);
     device.work();
     if (Port::tx == State::STALL) return false;
     data.clear();
@@ -118,7 +119,7 @@ static bool read(uint8_t type, uint8_t request, uint16_t value, uint16_t length,
     return true;
 }
 static bool write(uint8_t type, uint8_t request, uint16_t value, const Bytes& data) {
-    setup(type, request, value, 0, data.size());
+    setup(type, request, value, type & 1 ? dfu_interface : 0, data.size());
     device.work();
     for (std::size_t at = 0; at < data.size(); at += 64) {
         if (Port::tx == State::STALL) return false;
@@ -203,6 +204,8 @@ int main() {
     CHECK(write(0, 5, 17, {}) && Port::address == 17);
     CHECK(read(0x80, 6, 0x200, 255, b) && b.size() == 27 && b[2] == 27 && b[18] == 9 && b[19] == 0x21 && b[23] == 0 && b[24] == 8);
     CHECK(text(0) == "\x09" || text(0).size() == 1);
+    // an interface 0 without endpoints crashes the usb_rt kernel driver
+    for (std::size_t at = 0; at < b.size(); at += b[at]) CHECK(b[at + 1] != 4 || (b[at + 2] != 0 && b[at + 4] == 0));
     CHECK(text(3) == "206c36793032" && text(6) == "stall");
     CHECK(text(5) == "@Internal Flash /0x08000000/004*002Ka,252*002Kg/0x1FFF0000/001*028Ka");
     CHECK(write(0, 9, 1, {}) && device.configured() && write(1, 11, 0, {}));
@@ -261,7 +264,7 @@ int main() {
     CHECK(read(0xA1, 2, 0, 64, b) && b == Bytes({0x00, 0x21, 0x41}));
 
     // a host that gives up in the middle of the data, and starts over
-    setup(0x21, 1, 2, 0, 2048);
+    setup(0x21, 1, 2, dfu_interface, 2048);
     out_packet(Bytes(64));
     CHECK(get_status().state == 2 && command(0x21, 0x08002000));
 

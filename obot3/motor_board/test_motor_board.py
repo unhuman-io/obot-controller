@@ -114,6 +114,7 @@ def test_motor(b):
     check("no error", b.integer("error") == 0, hex(b.integer("error")))
     check("gate driver", b.integer("drv_ready") == 1 and b.integer("drv_fault") == 0)
     check("one alignment", b.integer("alignments") == 1, b.text("alignments"))
+    check("no temperature for a motor without a resistance", b.integer("probes") == 0 and b.text("resistance_at=20").startswith("no probe"))
     for phase in "abc":
         check(f"i{phase} without a command, A", abs(b.number(f"i{phase}")) < 0.5, b.text(f"i{phase}"))
 

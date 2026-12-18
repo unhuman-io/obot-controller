@@ -43,6 +43,21 @@ SupervisorInput supervisor_input();     // below: they look at both loops
 void main_loop_sense();
 void main_loop_done(const obot::MotorStatusRegular& status);
 
+// The motor's temperature. While the motor is controlled a probe's d current comes on top now and then
+constexpr bool has_winding = board_config.winding.resistance_25 != 0;
+constinit WindingTemperature<board_config.winding, 1.f / main_loop_frequency_hz> winding{};
+template <typename FastLoopStatus>
+float winding_update(const FastLoopStatus& s, bool current_control) {
+    if constexpr (!has_winding) return 0;
+    return winding.update({.i_d = s.controller.i_d,
+                           .i_q = s.controller.i_q,
+                           .v_d = s.controller.v_d,
+                           .electrical_position = s.measured.motor_electrical_position,
+                           .velocity = s.measured.motor_velocity,
+                           .bus_voltage = s.measured.vbus,
+                           .controlled = current_control && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault});
+}
+
 struct BoardSensorStatus {
     float output_position;              // rad
     float torque;                       // Nm
@@ -65,7 +80,8 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         const obot::MotorCommand host = HostCommand::latest.read(count);
         SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
         SupervisedCommand::count = count;
-        const auto foc = Controllers::update(s);
+        auto foc = Controllers::update(s);
+        if (const float probe = winding_update(s.fast_loop, foc.foc.mode == FOCMode::CURRENT); probe != 0) foc.foc.i_d += probe;
 
         obot::MotorStatusRegular out = status.read();
         out.flags.error = supervisor.error();
@@ -129,6 +145,7 @@ struct MotorCalibration {
         ELECTRICAL_ZERO = 1 << 0,
         POSITION_ZERO   = 1 << 1,
         CURRENT_BIAS    = 1 << 2,
+        RESISTANCE      = 1 << 3,
     };
     uint32_t valid = 0;                     // the ones that have been set
     // where an alignment holds the rotor, in turns of the motor's shaft as an
@@ -136,6 +153,8 @@ struct MotorCalibration {
     uint32_t electrical_zero = 0;
     int32_t position_zero = 0;              // encoder counts where the position is 0
     float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
+    float resistance = 0;                   // ohm of a phase at 25 deg C
+    uint32_t reserved = 0;
     constexpr bool has(Valid which) const { return (valid & which) != 0; }
 };
 
@@ -170,6 +189,7 @@ void calibration_apply() {
     const C& c = calibration_data;
     auto& s = fast_loop.sensors;
     s.position_zero = c.has(C::POSITION_ZERO) ? c.position_zero : 0;
+    if (c.has(C::RESISTANCE) && c.resistance > 0) winding.resistance_25 = c.resistance;
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
         s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
@@ -288,12 +308,16 @@ void main_loop_done(const obot::MotorStatusRegular& status) {
     static uint32_t n;
     obot::MotorStatusRegular out = status;
     out.rr_data.type = obot::FLOAT;
-    if (n++ & 1) {
+    n = n < 2 ? n + 1 : 0;
+    if (n == 0 || (n == 2 && !has_winding)) {
         out.rr_data.index = BUS_VOLTAGE_INDEX;
         out.rr_data.data = fast_loop.sensors.vbus;
-    } else {
+    } else if (n == 1) {
         out.rr_data.index = MICROCONTROLLER_TEMPERATURE_INDEX;
         out.rr_data.data = temperature;
+    } else {
+        out.rr_data.index = MOTOR_TEMPERATURE_INDEX;
+        out.rr_data.data = winding.temperature;
     }
     usb.send_status(&out, sizeof(out));
 }
@@ -325,6 +349,9 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
+//   probe                               measures the motor's resistance, when it is controlled
+//   resistance_at=<deg C>               the motor is at this temperature, and was in the last probe:
+//                                       its resistance from now on, and into cal_resistance
 //   recorder                            where the recorder, the test signal and the signals are: lines
 //                                       of a name, an address and a length in words, then the signals
 //                                       with their addresses and types
@@ -402,6 +429,16 @@ constexpr TextVariable text_variables[] = {
     READ("vbus", fast_loop.sensors.vbus),
     READ("3v3", v3v3),
     READ("Tmicro", temperature),
+
+    // the motor's temperature, from its resistance
+    READ("Tmotor", winding.temperature),
+    READ("Tmotor_deviation", winding.deviation()),      // how far off that may be
+    READ("resistance", winding.resistance),             // ohm, of the last probe
+    TUNE("resistance_25", winding.resistance_25),
+    TUNE("probe_period", winding.probe_period),         // s, 0: on request only
+    READ_INT("probes", winding.probes),
+    READ_INT("probe_result", winding.result),           // 1 ok, 2 it moved, 3 implausible, 4 switched off
+    CALIBRATION_FLOAT("cal_resistance", resistance, RESISTANCE),
 
     // the encoder and its electrical zero
     READ_INT("menc", fast_loop.get_status().measured.motor_encoder),
@@ -548,6 +585,19 @@ void text_request(const char* request, TextOut& out) {
     } else if (is("cal_take")) {
         calibration_take();
         out.put("ok");
+    } else if (is("probe")) {
+        winding.probe_request = true;
+        out.put("ok");
+    } else if (std::strncmp(request, "resistance_at=", 14) == 0) {
+        float at = 0;
+        const bool number = text_to_float(request + 14, at);
+        if (number && at > -40 && at < 150 && has_winding && winding.calibrate(at)) {
+            calibration_data.resistance = winding.resistance_25;
+            calibration_data.valid |= MotorCalibration::RESISTANCE;
+            out.put("ok");
+        } else {
+            out.put("no probe yet, or not a temperature");
+        }
     } else if (is("recorder")) {
         recorder_describe(out);
     } else if (is("record")) {

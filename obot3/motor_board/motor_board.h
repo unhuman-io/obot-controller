@@ -22,6 +22,7 @@ import calibration;
 import encoder.ichaus;
 import control.motor_controller;
 import control.supervisor;
+import control.winding;
 
 // The obot_g474 motor board (motor and motor_molex, R and MR revisions): what
 // is the same for every motor on it. What is not is in the board_config.h of
@@ -60,6 +61,7 @@ struct MotorBoardConfig {
     FOCParam foc{};
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
+    WindingParam winding{};                 // for the motor's temperature, without a resistance there is none
     int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
     int8_t phase_mode = 1;                  // -1: two motor wires swapped
     float current_gain[3] = {1, 1, 1};      // what corrects the nominal gain of each current sensor

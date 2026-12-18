@@ -5,7 +5,9 @@
 //
 // Measured on r1 off the ground (sysid/), the wheels within 8 % of each other but for the friction:
 //   Kt            0.66 Nm/A of peak phase current, which is 3/2 of the back emf, 0.44 V per rad/s
-//   resistance    0.34 ohm a phase, d and q inductance 0.40 and 0.51 mH
+//   resistance    0.15 ohm a phase, with steady currents. d and q inductance 0.40 and 0.51 mH
+//   deadband      a phase is short of its voltage by 0.25 V from 2 A on, 120 ns of every period: that
+//                 makes the resistance look like 0.3 ohm to a small current
 //   delay         39 us from a current reading to its voltage
 //   inertia       0.0135 kg m^2 with the tyre, of which 0.005 is the rotor. The tyre is a
 //                 spring of 4200 Nm/rad between them: a resonance at 185 Hz
@@ -30,6 +32,13 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .velocity_notch = {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f},
         // rad/s^2. Out of the way: obot-rtd limits how fast the speed that it sends changes
         .acceleration_limit = 100,
+    };
+    c.winding = {
+        .resistance_25 = .15f,
+        .num_poles = 15,
+        .deadband = {.current = {.25f, .5f, .75f, 1, 1.5f, 2}, .loss = {.00068f, .00170f, .00284f, .00379f, .00523f, .00602f}},
+        .heat_capacity = 150,           // a guess: of a kilogram or so of copper and iron
+        .thermal_resistance = 3,        // a guess
     };
     c.supervisor = {
         .align_current = 5,

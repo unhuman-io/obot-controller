@@ -3,7 +3,7 @@
 // obot_g474/param/param_obot_g474_motor_wheel*.c. A positive velocity drives
 // the robot forward on both sides.
 //
-// Measured on r1 off the ground (sysid/), both wheels within 2 % but for the friction:
+// Measured on r1 off the ground (sysid/), the wheels within 8 % of each other but for the friction:
 //   Kt            0.66 Nm/A, and V per rad/s
 //   resistance    0.51 ohm, d and q inductance 0.60 and 0.76 mH, in the volts of v_d and v_q:
 //                 2/3 of that is a phase's

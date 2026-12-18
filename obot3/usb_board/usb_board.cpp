@@ -196,8 +196,9 @@ void text_request(const char* request, TextOut& out) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
     } else if (std::strncmp(request, "api_name=", 9) == 0) {
         uint32_t index = 0;
-        std::from_chars(request + 9, request + std::strlen(request), index);
-        if (index < std::size(text_variables)) out.put(text_variables[index].name);
+        const char* const end = request + std::strlen(request);
+        const auto number = std::from_chars(request + 9, end, index);
+        if (number.ec == std::errc{} && number.ptr == end && index < std::size(text_variables)) out.put(text_variables[index].name);
     } else if (is("help")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
         out.put(" variables:\n");
@@ -213,6 +214,13 @@ void text_request(const char* request, TextOut& out) {
 char text_reply[MAX_API_DATA_SIZE];
 LongRequest long_request;
 
+// With the USB interrupt off, see USBDevice::send_text
+void send_to_host(const void* data, uint32_t length) {
+    NVIC_DisableIRQ(USB_LP_IRQn);
+    usb.send_text(data, length);
+    NVIC_EnableIRQ(USB_LP_IRQn);
+}
+
 // An answer that starts with a 0 is no text: it goes as a long packet, with a header in front
 void text_send(const char* data, uint32_t length) {
     static struct {
@@ -222,10 +230,10 @@ void text_send(const char* data, uint32_t length) {
     if (length == sizeof(packet.data) && data[0] == 0) {
         packet.header = {.control_packet_id = 0, .type = LONG_PACKET, .long_packet = {.total_length = sizeof(packet.data), .packet_number = 1}};
         std::memcpy(packet.data, data, length);
-        usb.send_text(&packet, sizeof(packet));
+        send_to_host(&packet, sizeof(packet));
     } else {
         if (data != text_reply) std::memcpy(text_reply, data, length);
-        usb.send_text(text_reply, length);
+        send_to_host(text_reply, length);
     }
 }
 
@@ -257,7 +265,7 @@ GlobalTask<void, 1, 200> text_task(CycleScheduler& sched) {
             // a packet of its own, which the host has to have before the cpu is busy
             static APIControlPacket wait;
             wait = {.control_packet_id = 0, .type = TIMEOUT_REQUEST, .timeout_request = {time_us}};
-            usb.send_text(&wait, sizeof(wait));
+            send_to_host(&wait, sizeof(wait));
             for (int i = 0; i < 100 && usb.text_busy(); i++) co_await sched.async_delay_us(100);
             while (!usb.cancel_text()) co_await sched.async_delay_us(USBPort::packet_time_us);
         }
@@ -272,7 +280,8 @@ GlobalTask<void, 2, 160> status_task(CycleScheduler& sched) {
     uint32_t wake_time = get_clock();
     while (true) {
         wake_time += CPU_FREQUENCY_HZ / 10'000;
-        if (static_cast<int32_t>(get_clock() - wake_time) > 0) wake_time = get_clock();
+        // late: a whole period from now on. Two in a row would be closer than tx_newest may have them
+        if (static_cast<int32_t>(get_clock() - wake_time) > 0) wake_time = get_clock() + CPU_FREQUENCY_HZ / 10'000;
         co_await sched.delay_until(wake_time);      // first: the task starts before pin_config
         obot::MotorStatusRegular status{};
         status.mcu_timestamp = get_clock();

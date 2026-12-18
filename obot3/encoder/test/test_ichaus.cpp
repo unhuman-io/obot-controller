@@ -73,7 +73,7 @@ struct Model {
 };
 
 int main() {
-    for (uint32_t word = 0; word < 1u << 26; word += 12347) CHECK(ichaus_crc6(word, 26) == table_crc(word));
+    for (uint32_t word = 0; word < 1u << 26; word += 12347) CHECK(ichaus_crc6(word, 26) == table_crc(word) && ichaus_frame_crc6(word) == table_crc(word));
 
     uint8_t frame[5];
     {   // iC-PZ: absolute from the first frame, over the end of the turn in both directions

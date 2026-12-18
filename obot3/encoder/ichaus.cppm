@@ -29,6 +29,24 @@ constexpr uint8_t ichaus_crc6(uint32_t data, int bits) {
     }
     return ~crc & 0x3F;
 }
+// The same for the 26 bits of a frame, a byte at a time: it is in every pass of the
+// fast loop, where the 26 steps took 300 cycles of the 3400
+struct IcHausCRCTable {
+    uint8_t next[256];              // by the checksum so far, shifted to the top, with the next byte
+    consteval IcHausCRCTable() :
+        next{} {
+        for (int i = 0; i < 256; i++) next[i] = ~ichaus_crc6(i, 8) & 0x3F;
+    }
+};
+inline constexpr IcHausCRCTable ichaus_crc_table{};
+constexpr uint8_t ichaus_frame_crc6(uint32_t data) {
+    const auto& next = ichaus_crc_table.next;
+    uint8_t crc = next[data >> 24 & 0x03];
+    crc = next[(crc << 2 ^ data >> 16) & 0xFF];
+    crc = next[(crc << 2 ^ data >> 8) & 0xFF];
+    crc = next[(crc << 2 ^ data) & 0xFF];
+    return ~crc & 0x3F;
+}
 
 // Counts from the frames. What is wrong with a frame is counted, and the
 // position stays for it.
@@ -48,7 +66,7 @@ class IcHausPosition {
             // error and warning, both active low, and the checksum
             if (!(frame[4] & 0x80)) errors = errors + 1;
             if (!(frame[4] & 0x40)) warnings = warnings + 1;
-            good = ichaus_crc6(position << 2 | frame[4] >> 6, 26) == (frame[4] & 0x3F);
+            good = ichaus_frame_crc6(position << 2 | frame[4] >> 6) == (frame[4] & 0x3F);
         }
         int32_t difference = static_cast<int32_t>((position - last) << 8) >> 8;
         if constexpr (type == IcHausType::MU) {

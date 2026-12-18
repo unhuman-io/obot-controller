@@ -55,6 +55,8 @@ struct WindingParam {
     float velocity_error_max = .7f;         // rad/s from the desired velocity: a probe ends at once
     float temperature_coefficient = .00393f;    // 1/K at 25 deg C, copper
     float probe_error = 3;                  // deg C, of one probe
+    float current_limit = 0;                // A, peak of a phase, as long as the winding is not warm. 0: none
+    float temperature_warm = 70, temperature_off = 90;      // deg C: the limit goes down from the one to 0 at the other
     float model_error = .3f;                // of the heat that the model has wrong
 };
 
@@ -142,6 +144,7 @@ class WindingTemperature {
         resistance_25 = at_25;
         temperature = temperature_now;
         variance_ = param.probe_error * param.probe_error;
+        deviation_ = param.probe_error;
         return true;
     }
 
@@ -152,6 +155,13 @@ class WindingTemperature {
     volatile float resistance = 0;                      // ohm, from the last probe
     volatile uint32_t probes = 0;                       // good ones
     volatile int result = NONE;                         // of the last one
+    // A. With the temperature as high as it may well be: the estimate and its deviation
+    float current_limit() const {
+        if constexpr (param.resistance_25 == 0) return param.current_limit;
+        const float left = (param.temperature_off - temperature - deviation_) / (param.temperature_off - param.temperature_warm);
+        return left >= 1 ? param.current_limit : left > 0 ? param.current_limit * left
+                                                          : 0;         // a nan is 0 too
+    }
     float deviation() const { return std::sqrt(variance_); }    // deg C, how far off the estimate may be
 
  private:
@@ -194,6 +204,7 @@ class WindingTemperature {
         const float deviation = std::sqrt(variance_) + pending_deviation_;
         pending_deviation_ = 0;
         variance_ = deviation * deviation;
+        deviation_ = deviation;
     }
     void evaluate() {
         const float current = sum_[1].current / sum_[1].n - sum_[0].current / sum_[0].n;
@@ -204,6 +215,7 @@ class WindingTemperature {
         const float gain = variance_ / (variance_ + param.probe_error * param.probe_error);
         temperature = temperature + gain * (temperature_of(r) - temperature);
         variance_ = variance_ * (1 - gain);
+        deviation_ = std::sqrt(variance_);
         probes = probes + 1;
         finish(OK);
     }
@@ -216,6 +228,7 @@ class WindingTemperature {
     uint32_t step_ = 0, steps_ = 0, tick_ = 0;
     float since_ = 0, velocity_ = 0, velocity_desired_ = 0;
     Sum sum_[2];
+    float deviation_ = 20;                  // the root of that, for every pass of the main loop
     float variance_ = 400;                  // (20 deg C)^2: at the start the motor may be hot
     float pending_ = 0, pending_deviation_ = 0;
 };

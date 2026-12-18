@@ -83,6 +83,8 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         SupervisedCommand::count = count;
         auto foc = Controllers::update(s);
         if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
+        // whatever it comes from: a controller, the host's torque or its current
+        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, winding.current_limit());
 
         obot::MotorStatusRegular out = status.read();
         out.flags.error = supervisor.error();
@@ -126,6 +128,10 @@ void fast_loop_isr() {
     t_exec_fastloop = t_exec;
     if (t_exec > t_exec_fastloop_max) t_exec_fastloop_max = t_exec;
 }
+// From the ram: 4600 cycles instead of 6900 on the board with an iC-PZ, where the fast
+// loop leaves it 40 % of the cpu. It doesn't fit into the flash's cache. The fast loop
+// gains next to nothing there. gcc's assembler warns that a section of data has code in it
+[[gnu::section(".data.main_loop"), gnu::noinline]]
 void main_loop_isr() {
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
@@ -438,6 +444,7 @@ constexpr TextVariable text_variables[] = {
     // the motor's temperature, from its resistance
     READ("Tmotor", winding.temperature),
     READ("Tmotor_deviation", winding.deviation()),      // how far off that may be
+    READ("current_limit", winding.current_limit()),     // A, at that temperature
     READ("resistance", winding.resistance),             // ohm, of the last probe
     TUNE("resistance_25", winding.resistance_25),
     TUNE("probe_period", winding.probe_period),         // s, 0: on request only

@@ -183,6 +183,40 @@ int main() {
         run(1);
         CHECK(w.result == Winding::IMPLAUSIBLE && std::fabs(w.temperature - before) < 1, "implausible: %d", w.result);
     }
+    // the current's limit goes down with the temperature, and to 0 for one that is none
+    {
+        constexpr WindingParam limited = [] {
+            WindingParam p = param;
+            p.current_limit = 8;
+            return p;
+        }();
+        WindingTemperature<limited, dt> w;
+        CHECK(w.current_limit() == 8, "at the start %g", w.current_limit());
+        w.resistance = .15f;
+        w.probes = 1;
+        CHECK(w.calibrate(25), "calibrated");
+        float last = 8;
+        for (float t = 20; t < 100; t += .5f) {
+            w.temperature = t;
+            const float limit = w.current_limit();
+            CHECK(limit <= last && limit >= 0 && last - limit < .21f, "at %g deg C: %g after %g", t, limit, last);
+            if (t <= 67) CHECK(limit == 8, "at %g deg C: %g", t, limit);
+            if (t >= 87) CHECK(limit == 0, "at %g deg C: %g", t, limit);
+            last = limit;
+        }
+        w.temperature = 77;
+        CHECK(std::fabs(w.current_limit() - 4) < 1e-3f, "in the middle: %g", w.current_limit());
+        w.temperature = NAN;
+        CHECK(w.current_limit() == 0, "no temperature: %g", w.current_limit());
+        // 8 A all the time: never above temperature_off, in the model
+        WindingTemperature<limited, dt> hot;
+        hot.probe_period = 0;
+        for (int i = 0; i < 3600 * 100; i++) {
+            for (int k = 0; k < 10; k++) hot.update({.i_q = hot.current_limit(), .controlled = true});
+        }
+        CHECK(hot.temperature < 90 && hot.temperature > 40, "an hour or so at the limit: %g", static_cast<double>(hot.temperature));
+        std::printf("at the limit for 6 minutes: %.1f deg C, %.1f A\n", static_cast<double>(hot.temperature), hot.current_limit());
+    }
     std::printf("winding: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

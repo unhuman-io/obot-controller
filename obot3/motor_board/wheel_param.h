@@ -25,8 +25,8 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .current_filter_frequency_hz = 20000,
     };
     c.controller = {
-        .position = {.kp = 200, .kd = 4, .command_max = 5, .velocity_filter_frequency_hz = 400},
-        .velocity = {.kp = 4, .ki = 200, .ki_limit = 4, .command_max = 5, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
+        .position = {.kp = 200, .kd = 4, .command_max = 8, .velocity_filter_frequency_hz = 400},
+        .velocity = {.kp = 4, .ki = 200, .ki_limit = 7, .command_max = 8, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
         // The motor against its tyre: 185 Hz in the air and 190 to 200 on the floor. Without this the
         // velocity loop amplifies it, 3 to 4 times on the floor, and with it 1.3 to 1.5 times
         .velocity_notch = {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f},
@@ -37,8 +37,10 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .resistance_25 = .15f,
         .num_poles = 15,
         .deadband = {.current = {.25f, .5f, .75f, 1, 1.5f, 2}, .loss = {.00068f, .00170f, .00284f, .00379f, .00523f, .00602f}},
-        .heat_capacity = 150,           // a guess: of a kilogram or so of copper and iron
+        .heat_capacity = 150,           // at the least: 350 J warmed it by less than 2.5 deg C
         .thermal_resistance = 3,        // a guess
+        // 5.3 Nm and 15 W: from 35 to 80 deg C it takes 7 minutes of it or more
+        .current_limit = 8,
     };
     c.supervisor = {
         .align_current = 5,

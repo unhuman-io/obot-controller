@@ -23,6 +23,7 @@ import encoder.ichaus;
 import control.motor_controller;
 import control.supervisor;
 import control.winding;
+import control.clock;
 #include "board_temperature.h"
 
 // The obot_g474 motor board (motor and motor_molex, R and MR revisions): what

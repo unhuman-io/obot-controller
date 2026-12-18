@@ -2,6 +2,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <iterator>
+#include "control/chrono_types.h"
 #include "motor_board.h"
 #include "basic_config.h"
 #include "system.h"
@@ -109,6 +110,11 @@ struct BoardConfig : BasicDefaultConfig {
 template <auto config = BoardConfig{}>
 struct Config : BasicConfig<config> {};
 using MySystem = System<Config<>>;
+
+// Time since pin_config, from the cpu's cycle counter, as a std::chrono clock: control/clock.cppm
+inline uint32_t clock_cycles() { return DWT->CYCCNT; }
+using SteadyClock = CycleClock<static_cast<uint32_t>(CPU_FREQUENCY_HZ), clock_cycles>;
+static_assert(std::chrono::is_clock_v<SteadyClock>);
 constinit auto& fast_loop = MySystem::fast_loop;
 constinit auto& main_loop = MySystem::main_loop;
 
@@ -135,6 +141,7 @@ void fast_loop_isr() {
 void main_loop_isr() {
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
+    SteadyClock::update();
     MySystem::main_loop.update();
     hrtim_master_cmp1_interrupt_clear();
     const uint32_t t_exec = DWT->CYCCNT - t_start;
@@ -286,7 +293,7 @@ char serial_number[13];
 extern const USBApplication usb_application;
 // The status goes out at the end of the main loop, whose length varies: the time between
 // two of them has to be looked at
-using BoardUSBPort = BasicUSBPort<USBPortConfig{.check_newest_time = true}>;
+using BoardUSBPort = BasicUSBPort<USBPortConfig{.check_newest_time = true}, SteadyClock>;
 constinit USBDevice<BoardUSBPort, usb_application> usb;
 volatile bool reset_request, bootloader_request;
 
@@ -810,6 +817,7 @@ void adc_calibrate() {
 }
 
 void pin_config() {
+    SteadyClock::start();
     device_rcc_config<board_rcc_init>();
     device_pin_config<board_gpio_init>();
     system_serial_number(serial_number);

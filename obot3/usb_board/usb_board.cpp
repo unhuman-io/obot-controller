@@ -1,3 +1,4 @@
+#include "control/chrono_types.h"
 #include <atomic>
 #include <cstring>
 #include <initializer_list>

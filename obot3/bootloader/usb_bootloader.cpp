@@ -1,3 +1,4 @@
+#include "control/chrono_types.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>

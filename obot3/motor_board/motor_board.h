@@ -326,6 +326,11 @@ struct BoardFastLoopSensors {
     static constexpr int32_t electrical_zero_offset = cpr / static_cast<int32_t>(board_config.foc.num_poles) / 2;
 
     BoardMeasurement update() {
+        // the reading that was started the last time, and the next one: first of all, for
+        // its frame to lie between the pwm's edges as far as it goes. The right wheel's
+        // iC-PZ lost its frames for good when they were later and there was current
+        const int32_t difference = encoder.finish();
+        encoder.start();
         BoardMeasurement m;
         m.timestamp = get_clock();
         m.i_a = gain[0] * (static_cast<int32_t>(adc_read_injected<3>(0)) - 2048) - bias[0];
@@ -333,13 +338,11 @@ struct BoardFastLoopSensors {
         m.i_c = gain[2] * (static_cast<int32_t>(adc_read_injected<5>(0)) - 2048) - bias[2];
         m.vbus = vbus;
 
-        const int32_t difference = encoder.finish();
         wrapped = wrap1(wrapped + difference, rollover);
         m.motor_encoder = wrapped;
         m.motor_position = dir * rad_per_count * wrap1(wrapped - position_zero, rollover);
         m.motor_velocity = dir * rad_per_count * pwm_frequency_hz * difference;
         m.motor_electrical_position = phase_mode * rad_per_count * (wrapped - electrical_zero - electrical_zero_offset);
-        encoder.start();        // the next one
         return m;
     }
     void feedback(const FOCStatus& foc) {

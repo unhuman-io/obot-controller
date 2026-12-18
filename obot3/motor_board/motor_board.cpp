@@ -359,6 +359,9 @@ constexpr TextVariable text_variables[] = {
     TUNE("vki", main_loop.controller.velocity_controller.pid().ki_),
     TUNE("vki_limit", main_loop.controller.velocity_controller.pid().ki_limit_),
     TUNE("vmax", main_loop.controller.velocity_controller.pid().command_max_),
+    text_float("vvel_filter", [] { return main_loop.controller.velocity_controller.pid().get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_velocity_filter_frequency(hz); }),
+    text_float("voutput_filter", [] { return main_loop.controller.velocity_controller.pid().get_output_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_output_filter_frequency(hz); }),
+    text_float("iq_filter", [] { return fast_loop.controller.get_current_filter_frequency(); }, [](float hz) { fast_loop.controller.set_current_filter_frequency(hz); }),
 
     // measured
     FAST_STATUS("ia", measured.i_a),

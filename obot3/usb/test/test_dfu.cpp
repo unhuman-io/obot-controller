@@ -47,6 +47,8 @@ struct Port {
     static uint32_t rx_length(int) { return in.size(); }
     static void rx_read(int, uint8_t* data, uint32_t length) { std::memcpy(data, in.data(), length); }
     static void rx_accept(int) { rx = State::VALID; }
+    static void rx_stall(int) { rx_stalls++; }
+    static inline int rx_stalls = 0;
     static void tx_stall(int) { tx = State::STALL; }
 };
 

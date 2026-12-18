@@ -49,8 +49,9 @@ def current(seconds, samples=1000):
 def row(what, mean, resistance):
     warmer = (resistance / first["resistance"] - 1) / (ALPHA / (1 + ALPHA * (first["temperature"] - 25)))
     t = first["temperature"] + warmer
-    rows.append([what, time.time() - t0, mean["i_d"], mean["v_d"], mean["vbus"], resistance, t] + [float(text(k)) for k in ("Tmotor", "Tboard", "Tmicro")])
-    print("%-5s %6.1f s  %.5f ohm  %5.1f C  (estimator %.1f, board %.1f, processor %.1f)" % (what, rows[-1][1], resistance, t, *rows[-1][7:]), flush=True)
+    rows.append([what, time.time() - t0, mean["i_d"], mean["v_d"], mean["vbus"], resistance, t] + [float(text(k)) for k in ("Tmotor", "Tboard", "Tmicro", "current_limit", "iq")])
+    print("%-5s %6.1f s  %.5f ohm  %5.1f C  (estimator %.1f, board %.1f, processor %.1f, limit %.1f A, iq %.2f A)" % (what, rows[-1][1], resistance, t, *rows[-1][7:]), flush=True)
+    if rows[-1][8] > 90 or rows[-1][9] > 90: raise RuntimeError("the board is too hot")
     if not .6 * first["resistance"] < resistance < 1.6 * first["resistance"]: raise RuntimeError("that is no resistance")
     return t
 first, why = None, "time"

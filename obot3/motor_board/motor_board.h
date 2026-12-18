@@ -119,9 +119,9 @@ constexpr auto board_gpio_init = []() consteval {
     alternate_pin(init.c[8], GPIOAF::AF3, "hrtim1 che1");
     alternate_pin(init.c[9], GPIOAF::AF3, "hrtim1 che2");
 
-    alternate_pin(init.a[5], GPIOAF::AF5, "spi1 clk");
-    alternate_pin(init.a[6], GPIOAF::AF5, "spi1 hido");
-    alternate_pin(init.a[7], GPIOAF::AF5, "spi1 hodi");
+    alternate_pin(init.a[5], GPIOAF::AF5, "spi1 clk", GPIOSpeed::MEDIUM);
+    alternate_pin(init.a[6], GPIOAF::AF5, "spi1 hido", GPIOSpeed::MEDIUM);
+    alternate_pin(init.a[7], GPIOAF::AF5, "spi1 hodi", GPIOSpeed::MEDIUM);
     init.a[6].pullupd = GPIOPullUpD::PULL_UP;           // the driver's output is open drain
     output_pin(init.a[4], GPIOSet::SET, "spi1 cs drv8323s");
     output_pin(init.c[13], GPIOSet::RESET, "drv enable");
@@ -307,6 +307,7 @@ struct GateDriverIO {
 };
 inline constinit volatile uint32_t gate_driver_errors = ~0u;    // a bit for every register that did not take its value, 0: configured
 inline constinit volatile uint32_t gate_driver_status = 0;
+inline constinit volatile uint32_t gate_driver_retries = 0;     // starts of the gate driver that did not take
 inline constinit volatile bool gate_driver_ready = false;       // and the outputs may be on
 inline bool gate_driver_fault() { return !gpio_read(gpio_port<'C'>(), 14); }
 

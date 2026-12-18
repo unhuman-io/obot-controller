@@ -468,6 +468,7 @@ constexpr TextVariable text_variables[] = {
     READ_INT("record_count", recorder.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
+    READ_INT("drv_retries", gate_driver_retries),
     READ_INT("drv_fault", gate_driver_fault()),
     READ_INT("drv_status", gate_driver_status),          // of its first fault: status 2 << 16 | status 1
     READ_INT("invalid_command_count", main_loop.controller.invalid_command_count),
@@ -681,6 +682,14 @@ uint32_t gate_driver_configure() {
     return errors;
 }
 
+// With the motor off, so without a current
+bool amplifiers_at_zero() {
+    for (int i = 0; i < 3; i++) {
+        if (fabsf2(fast_loop.sensors.zero_reading(i)) > board_config.bias_max + 2) return false;        // one reading: with its noise
+    }
+    return true;
+}
+
 // The gate driver gets its settings when the bus voltage is there, at the
 // start and whenever it comes back: without it they are lost
 GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
@@ -703,7 +712,20 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             supervisor.driver_clear_request = false;
             GateDriverIO::enable(true);
             co_await sched.async_delay_us(10'000);      // its wake up
-            const uint32_t errors = gate_driver_configure();
+            uint32_t errors = 0;
+            // Its settings are not always taken. On a board where they can not be read
+            // back the amplifiers tell: one in 24 starts of the CI's motor had them at
+            // 3.0 V, their zero in the mode for one direction. Off and on again resets it
+            for (int n = 0;; n++) {
+                errors = gate_driver_configure();
+                co_await sched.async_delay_us(2'000);
+                if (n == 5 || (amplifiers_at_zero() && (errors == 0 || !board_config.gate_driver_answers))) break;
+                gate_driver_retries = gate_driver_retries + 1;
+                GateDriverIO::enable(false);
+                co_await sched.async_delay_us(2'000);
+                GateDriverIO::enable(true);
+                co_await sched.async_delay_us(10'000);
+            }
             gate_driver_errors = errors;
             if (errors == 0 || !board_config.gate_driver_answers) {
                 gate_driver_ready = true;

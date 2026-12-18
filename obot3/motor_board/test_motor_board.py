@@ -82,7 +82,7 @@ def show_driver(b):
 
 def test_starts(b, path, starts=12):
     """One start after the other: the gate driver has to come up every time."""
-    good = 0
+    good = retries = 0
     for n in range(starts):
         try:
             b.text("reset")
@@ -92,10 +92,11 @@ def test_starts(b, path, starts=12):
         b = Board(path)
         if b.wait_for_run(6) is not None and b.integer("error") == 0:
             good += 1
+            retries += b.integer("drv_retries")
         else:
             print(f"    start {n}: phase {b.text('phase')}, error {b.integer('error'):#x}")
             show_driver(b)
-    check("starts after a reset", good == starts, f"{good} of {starts}")
+    check("starts after a reset", good == starts, f"{good} of {starts}, the gate driver started again {retries} times")
 
 
 def check_timing(b):

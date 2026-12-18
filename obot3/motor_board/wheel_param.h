@@ -25,8 +25,8 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .current_filter_frequency_hz = 20000,
     };
     c.controller = {
-        .position = {.kp = 200, .kd = 4, .command_max = 8, .velocity_filter_frequency_hz = 400},
-        .velocity = {.kp = 4, .ki = 200, .ki_limit = 7, .command_max = 8, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
+        .position = {.kp = 200, .kd = 4, .command_max = 10, .velocity_filter_frequency_hz = 400},
+        .velocity = {.kp = 4, .ki = 200, .ki_limit = 9, .command_max = 10, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
         // The motor against its tyre: 185 Hz in the air and 190 to 200 on the floor. Without this the
         // velocity loop amplifies it, 3 to 4 times on the floor, and with it 1.3 to 1.5 times
         .velocity_notch = {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f},
@@ -37,12 +37,14 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .resistance_25 = .15f,
         .num_poles = 15,
         .deadband = {.current = {.25f, .5f, .75f, 1, 1.5f, 2}, .loss = {.00068f, .00170f, .00284f, .00379f, .00523f, .00602f}},
-        // With 10 A of d current on r1 for 5 minutes, 24 W, the resistance said 760 and 980 J/K.
-        // The boards went to 64 and 76 deg C, with a time constant of 95 s
-        .heat_capacity = 800,
-        .thermal_resistance = 3,        // a guess
-        // 5.3 Nm and 15 W
-        .current_limit = 8,
+        // 20 minutes of 10 A of d current on r1, 25 W, and 15 of cooling: one mass of 830 and
+        // 940 J/K with 1.05 and 1.10 K/W fits both wheels to 1 deg C, a time constant of 15 to
+        // 17 minutes. With a second, slower mass it would be up to 1.8 K/W in the end, so this
+        // is more than the fit. The boards go to 69 and 80 deg C, most of it from the pwm alone
+        .heat_capacity = 880,
+        .thermal_resistance = 1.5f,
+        // 6.6 Nm and 25 W: 20 to 45 deg C above the surroundings if it stays that long
+        .current_limit = 10,
     };
     c.supervisor = {
         .align_current = 5,

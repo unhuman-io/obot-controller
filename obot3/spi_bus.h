@@ -70,6 +70,7 @@ struct SPIBus {
         while (port().SR & SPI_SR_BSY);
         c.cs_port->BSRR = 1u << c.cs_pin;
         port().CR1 = 0;
+        port().CR2 = 0;                     // no DMA requests: what still comes in is for select() to drop
     }
 
     // in may be nullptr: what comes in is dropped. out and in are the caller's

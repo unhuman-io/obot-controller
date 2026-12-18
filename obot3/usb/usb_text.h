@@ -14,11 +14,12 @@
 //   time_us(text)          how long that takes at the most, if it is more than
 //                          the 10 ms that a host waits without being told, or 0
 
-struct {
+struct USBTextPacket {
     uint8_t data[64];
     uint32_t length;
     volatile bool pending;
-} usb_text_packet;      // one: a host waits for the answer to a packet before it sends the next
+};
+inline USBTextPacket usb_text_packet;      // one: a host waits for the answer to a packet before it sends the next
 
 inline void usb_text_received(const uint8_t* data, uint32_t length) {
     std::memcpy(usb_text_packet.data, data, length);
@@ -28,6 +29,14 @@ inline void usb_text_received(const uint8_t* data, uint32_t length) {
 
 inline char usb_text_reply[MAX_API_DATA_SIZE];
 inline LongRequest usb_long_request;
+
+// With the USB interrupt off, see USBDevice::send_text
+template <typename Device>
+void usb_send_to_host(Device& usb, const void* data, uint32_t length) {
+    NVIC_DisableIRQ(USB_LP_IRQn);
+    usb.send_text(data, length);
+    NVIC_EnableIRQ(USB_LP_IRQn);
+}
 
 // An answer that starts with a 0 is no text: it goes as a long packet, with a header in front
 template <typename Device>
@@ -39,10 +48,10 @@ void usb_text_send(Device& usb, const char* data, uint32_t length) {
     if (length == sizeof(packet.data) && data[0] == 0) {
         packet.header = {.control_packet_id = 0, .type = LONG_PACKET, .long_packet = {.total_length = sizeof(packet.data), .packet_number = 1}};
         std::memcpy(packet.data, data, length);
-        usb.send_text(&packet, sizeof(packet));
+        usb_send_to_host(usb, &packet, sizeof(packet));
     } else {
         if (data != usb_text_reply) std::memcpy(usb_text_reply, data, length);
-        usb.send_text(usb_text_reply, length);
+        usb_send_to_host(usb, usb_text_reply, length);
     }
 }
 
@@ -70,7 +79,7 @@ GlobalTask<void, 1, 240> usb_text_task(CycleScheduler& sched, Device& usb, void 
             // a packet of its own, which the host has to have before the cpu is busy
             static APIControlPacket wait;
             wait = {.control_packet_id = 0, .type = TIMEOUT_REQUEST, .timeout_request = {time}};
-            usb.send_text(&wait, sizeof(wait));
+            usb_send_to_host(usb, &wait, sizeof(wait));
             for (int i = 0; i < 100 && usb.text_busy(); i++) co_await sched.async_delay_us(100);
             while (!usb.cancel_text()) co_await sched.async_delay_us(Port::packet_time_us);
         }

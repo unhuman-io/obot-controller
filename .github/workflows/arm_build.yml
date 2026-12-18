@@ -110,7 +110,7 @@ jobs:
       run: |
         git config --global --add safe.directory '*'
         cmake --preset ${{ matrix.toolchain }}
-        cmake --build --preset ${{ matrix.toolchain }} -t obot3_tmotor_driver.elf -t obot3_tmotor_driver_release.elf -t obot3_bootloader.elf -t obot3_usb_board.elf
+        cmake --build --preset ${{ matrix.toolchain }} -t obot3_tmotor_driver.elf -t obot3_tmotor_driver_release.elf -t obot3_bootloader.elf -t obot3_usb_board.elf -t obot3_wheel_left.elf -t obot3_wheel_right.elf -t obot3_motor_enc.elf -t obot3_motor_9.elf
     - name: Archive obot3 tmotor_driver ${{ matrix.toolchain }}
       uses: actions/upload-artifact@main
       with:
@@ -124,6 +124,14 @@ jobs:
           build/${{ matrix.toolchain }}/obot3/obot3_bootloader.bin
           build/${{ matrix.toolchain }}/obot3/obot3_usb_board.elf
           build/${{ matrix.toolchain }}/obot3/obot3_usb_board.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_wheel_left.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_wheel_left.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_wheel_right.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_wheel_right.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_enc.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_enc.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9.bin
 
   test-obot3-control:
     timeout-minutes: 5
@@ -139,6 +147,7 @@ jobs:
         g++-14 --version
         obot3/control/test/run.sh g++-14
         obot3/calibration/test/run.sh g++-14
+        obot3/encoder/test/run.sh g++-14
         obot3/usb/test/run.sh g++-14
 
   test-builds:
@@ -314,6 +323,20 @@ jobs:
         set -x
         # obot3 on the MR0 board, motor off, and the board's own firmware again afterwards
         obot3/usb_board/test_board.sh 1-3.7 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_usb_board.bin" motor_aksim_20_19/load_motor_aksim_20_19.sh
+
+    - name: test obot3 wheel encoder
+      if: ${{ !cancelled() }}
+      run: |
+        set -x
+        # the wheels' firmware on the motor_9 board, which has an iC-PZ and no motor
+        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh encoder 1-3.4.3 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_9.bin" motor_9/load_motor_9.sh
+
+    - name: test obot3 motor
+      if: ${{ !cancelled() }}
+      run: |
+        set -x
+        # the wheels' firmware with the settings of the rack's motor
+        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh motor 1-3.1 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_enc.bin" motor_enc/load_motor_enc.sh
 
     - name: test uart
       run: |

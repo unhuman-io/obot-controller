@@ -440,6 +440,9 @@ constexpr TextVariable text_variables[] = {
     READ("vbus", fast_loop.sensors.vbus),
     READ("3v3", v3v3),
     READ("Tmicro", temperature),
+    READ("Tboard", board_temperature),
+    READ_INT("Tboard_ok", board_temperature_ok),
+    READ_INT("Tboard_errors", board_temperature_errors),
 
     // the motor's temperature, from its resistance
     READ("Tmotor", winding.temperature),
@@ -784,6 +787,7 @@ auto text_task_instance = usb_text_task<USBPort>(sched, usb, text_request, calib
 auto system_task_instance = system_task(sched);
 auto gate_driver_task_instance = gate_driver_task(sched);
 auto led_task_instance = led_task(sched);
+auto board_temperature_task_instance = board_temperature_task<board_config.temperature_sensor>(sched);
 
 // ------------------------------------------------------------------- start
 

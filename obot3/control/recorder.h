@@ -95,7 +95,7 @@ struct Excitation {
         float amplitude = 0;
         float offset = 0;
     };
-    static constexpr float amplitude_max = 6;
+    static constexpr float amplitude_max = 12;
     Config config{};
 
     void start() {

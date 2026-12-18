@@ -23,6 +23,7 @@ import encoder.ichaus;
 import control.motor_controller;
 import control.supervisor;
 import control.winding;
+#include "board_temperature.h"
 
 // The obot_g474 motor board (motor and motor_molex, R and MR revisions): what
 // is the same for every motor on it. What is not is in the board_config.h of
@@ -62,6 +63,7 @@ struct MotorBoardConfig {
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
     WindingParam winding{};                 // for the motor's temperature, without a resistance there is none
+    BoardTemperatureSensor temperature_sensor = BoardTemperatureSensor::NONE;       // by the board's revision
     int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
     int8_t phase_mode = 1;                  // -1: two motor wires swapped
     float current_gain[3] = {1, 1, 1};      // what corrects the nominal gain of each current sensor
@@ -87,6 +89,7 @@ constexpr auto board_rcc_init = RCCInit{
     .gpiob = RCCEnable::ENABLED,
     .gpioa = RCCEnable::ENABLED,
     .usb = RCCEnable::ENABLED,
+    .i2c1 = RCCEnable::ENABLED,
     .spi3 = RCCEnable::ENABLED,
     .crs = RCCEnable::ENABLED,
     .tim4 = RCCEnable::ENABLED,
@@ -128,6 +131,12 @@ constexpr auto board_gpio_init = []() consteval {
     init.c[14].mode = GPIOMode::INPUT;
     init.c[14].pullupd = GPIOPullUpD::PULL_UP;
     init.c[14].function = "drv fault, active low";
+    if constexpr (board_config.temperature_sensor != BoardTemperatureSensor::NONE) {
+        alternate_pin(init.a[15], GPIOAF::AF4, "i2c1 scl", GPIOSpeed::LOW);
+        alternate_pin(init.b[9], GPIOAF::AF4, "i2c1 sda", GPIOSpeed::LOW);
+        init.a[15].pullupd = init.b[9].pullupd = GPIOPullUpD::PULL_UP;
+        init.a[15].otype = init.b[9].otype = GPIOOType::OPEN_DRAIN;
+    }
     output_pin(init.c[4], GPIOSet::SET, "spi1 cs bmi270");      // not used: parked high
     output_pin(init.c[3], GPIOSet::SET, "spi1 cs 2");
 

@@ -58,3 +58,21 @@ target_link_options(obot3_bootloader.elf PRIVATE -nostartfiles -Wl,--defsym=BOOT
     "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/obot3_bootloader.map")
 add_custom_command(TARGET obot3_bootloader.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_bootloader.bin)
+
+# For a project that keeps a calibration on its board (calibration/calibration.cppm):
+# the last 32K of the flash are not the application's
+function(add_calibration tgt)
+    target_sources(${tgt} PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES calibration/calibration.cppm)
+    target_link_options(${tgt} PRIVATE -Wl,--defsym=CALIBRATION_SIZE=0x8000)
+    target_compile_definitions(${tgt} PRIVATE CALIBRATION_SIZE=0x8000)
+endfunction()
+
+# An obot_g474 motor board on USB with its motor off, see usb_board/usb_board.cpp.
+# The .bin is loaded at 0x08000000 with dfu-util.
+add_obot3_target(obot3_usb_board device_stm32g474 usb_board usb_board/usb_board.cpp)
+target_sources(obot3_usb_board.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
+    usb/usb_device.cppm)
+add_calibration(obot3_usb_board.elf)
+target_compile_definitions(obot3_usb_board.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
+add_custom_command(TARGET obot3_usb_board.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_usb_board.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_board.bin)

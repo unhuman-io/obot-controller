@@ -15,6 +15,10 @@ constexpr MotorBoardConfig board_config = [] {
     // notch, they more than halve the noise that is left, and the stiffness stays
     c.controller.velocity.velocity_filter_frequency_hz = 200;
     c.controller.velocity.output_filter_frequency_hz = 200;
+    // .1561 ohm after hours without current, taken as 22 deg C: 4 deg C of doubt about that room
+    // are as much in every temperature. resistance_at=<deg C> and cal_save put a better one
+    // into the board's calibration
+    c.winding.resistance_25 = .158f;
     // measured on board number 238
     c.current_gain[0] = .975f;
     c.current_gain[1] = .975f;

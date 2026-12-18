@@ -34,7 +34,7 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .acceleration_limit = 100,
     };
     c.winding = {
-        .resistance_25 = .15f,
+        .resistance_25 = .157f,         // each wheel has its own
         .num_poles = 15,
         .deadband = {.current = {.25f, .5f, .75f, 1, 1.5f, 2}, .loss = {.00068f, .00170f, .00284f, .00379f, .00523f, .00602f}},
         // 20 minutes of 10 A of d current on r1, 25 W, and 15 of cooling: one mass of 830 and

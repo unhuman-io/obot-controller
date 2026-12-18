@@ -11,6 +11,10 @@ constexpr MotorBoardConfig board_config = [] {
     c.encoder_dir = 1;
     c.phase_mode = 1;
     c.temperature_sensor = BoardTemperatureSensor::MAX31875;
+    // .1549 ohm after hours without current, taken as 22 deg C: 4 deg C of doubt about that room
+    // are as much in every temperature. resistance_at=<deg C> and cal_save put a better one
+    // into the board's calibration
+    c.winding.resistance_25 = .157f;
     // measured on board number 105
     c.current_gain[0] = .979f;
     c.current_gain[1] = .959f;

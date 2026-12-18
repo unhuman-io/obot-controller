@@ -81,7 +81,11 @@ extern "C" void Reset_Handler() {
     const bool application_valid = stack > ram_base && stack <= ram_end && (stack & 3) == 0 &&
                                    entry >= application_address && entry < flash_end() && (entry & 1) == 1;
     const bool requested = software && flag_value == bootloader_flag_value();
-    if (application_valid && !requested && !watchdog) jump(stack, entry);
+    if (application_valid && !requested && !watchdog) {
+        SCB->VTOR = application_address;        // its own handlers from its first instruction on
+        __asm__ volatile("dsb\nisb");
+        jump(stack, entry);
+    }
 
     flag = flag_running;
     unsigned int* source = &_sidata;

@@ -76,3 +76,23 @@ add_calibration(obot3_usb_board.elf)
 target_compile_definitions(obot3_usb_board.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
 add_custom_command(TARGET obot3_usb_board.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_usb_board.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_board.bin)
+
+# The obot_g474 motor board with a motor, on USB, see motor_board/motor_board.cpp:
+#   obot3_wheel_left, obot3_wheel_right     the robot's wheels
+#   obot3_motor_enc                         the motor of the test rack
+#   obot3_motor_9                           the iC-PZ of the test rack
+# The .bin is loaded at 0x08000000 with dfu-util.
+function(add_motor_board name config)
+    add_obot3_target(${name} device_stm32g474 motor_board/${config} motor_board/motor_board.cpp)
+    target_include_directories(${name}.elf PRIVATE motor_board)
+    target_sources(${name}.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
+        usb/usb_device.cppm encoder/ichaus.cppm control/supervisor.cppm)
+    add_calibration(${name}.elf)
+    target_compile_definitions(${name}.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
+    add_custom_command(TARGET ${name}.elf POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}.elf> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+endfunction()
+add_motor_board(obot3_wheel_left wheel_left)
+add_motor_board(obot3_wheel_right wheel_right)
+add_motor_board(obot3_motor_enc motor_enc)
+add_motor_board(obot3_motor_9 motor_9)

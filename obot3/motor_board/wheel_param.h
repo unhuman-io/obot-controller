@@ -5,6 +5,7 @@
 constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::CSAGain gain) {
     MotorBoardConfig c{.name = name, .shunt = shunt};
     c.gate_driver.csa_gain = gain;
+    c.current_max = 25;
     c.foc = {
         .num_poles = 15,
         .pi_d = {.kp = 5, .ki = .2f, .ki_limit = 8, .command_max = 10},

@@ -1,5 +1,6 @@
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include "motor_board.h"
 #include "basic_config.h"
@@ -203,6 +204,8 @@ void alignment_done() {
 // --------------------------------------------------------- around the loops
 
 SupervisorInput supervisor_input() {
+    const bool overcurrent = fast_loop.sensors.overcurrent;
+    if (overcurrent) fast_loop.sensors.overcurrent = false;     // the supervisor keeps it
     if (supervisor.aligned) {
         supervisor.aligned = false;
         alignment_done();
@@ -211,6 +214,7 @@ SupervisorInput supervisor_input() {
         .driver_ready = gate_driver_ready,
         .driver_fault = gate_driver_ready && gate_driver_fault(),
         .encoder_fault = fast_loop.sensors.encoder.fault(),
+        .overcurrent = overcurrent && supervisor.current_zero_known,    // the zero comes from that of an amplifier that was off
         .init_failure = !encoder_ok || bias_fault,
         .zero_known = zero_known,
         .bus_voltage = fast_loop.sensors.vbus,
@@ -320,6 +324,8 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
+//   capture=<n>                         12 samples of the last alignment from number n on, a line
+//                                       each: ia ib ic vd, 10 mA and 10 mV, the encoder's frame, bad
 //   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
@@ -402,6 +408,8 @@ constexpr TextVariable text_variables[] = {
     READ("fault_time", static_cast<float>(supervisor.fault_ticks) / main_loop_frequency_hz),
     READ_INT("mode", main_loop.controller.status.read().flags.mode),
     TUNE("host_timeout", supervisor.host_timeout),      // s, 0: none
+    TUNE("align_current", supervisor.align_current),    // A
+    READ_INT("capture_count", align_capture.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
     READ_INT("drv_fault", gate_driver_fault()),
@@ -449,6 +457,18 @@ void text_request(const char* request, TextOut& out) {
     } else if (is("cal_take")) {
         calibration_take();
         out.put("ok");
+    } else if (std::strncmp(request, "capture=", 8) == 0) {
+        uint32_t n = 0;
+        std::from_chars(request + 8, request + std::strlen(request), n);
+        for (const uint32_t end = n + 12; n < end && n < align_capture.count; n++) {
+            const auto& s = align_capture.sample[n];
+            for (const int16_t value : {s.i_a, s.i_b, s.i_c, s.v_d}) {
+                out.put_number(static_cast<int64_t>(value));
+                out.put(' ');
+            }
+            out.put_hex(s.frame, sizeof(s.frame));
+            out.put(s.bad ? " 1\n" : " 0\n");
+        }
     } else if (is("api_length")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
     } else if (std::strncmp(request, "api_name=", 9) == 0) {

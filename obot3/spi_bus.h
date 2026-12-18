@@ -56,9 +56,12 @@ struct SPIBus {
     }
     static void unlock() { locked = false; }
 
-    // The port is disabled between frames, which is also what takes its fifos back to empty
+    // The port is disabled between frames
     static void select(const SPIChip& c, uint32_t dma_enable = 0) {
         port().CR1 = 0;
+        // The fifo keeps what is in it. A spike on the clock can leave a byte too many
+        // there, and without this every frame from then on would begin with the last one's end
+        while (port().SR & SPI_SR_FRLVL) (void)*reinterpret_cast<volatile uint8_t*>(&port().DR);
         port().CR2 = c.cr2 | dma_enable;
         port().CR1 = c.cr1;                 // on, so the clock is at its idle level when the chip select falls
         c.cs_port->BSRR = 1u << (c.cs_pin + 16);

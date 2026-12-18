@@ -61,19 +61,23 @@ class IcHausPosition {
     int32_t update(const uint8_t* frame) {
         const uint32_t position = static_cast<uint32_t>(frame[1]) << 16 | frame[2] << 8 | frame[3];
         raw = position;
-        bool good = true;
+        // Both send the opcode back ahead of the position. Without it nothing is there: a
+        // wire is open, or the encoder has no supply
+        bool good = frame[0] == opcode;
         if constexpr (type == IcHausType::PZ) {
             // error and warning, both active low, and the checksum
             if (!(frame[4] & 0x80)) errors = errors + 1;
             if (!(frame[4] & 0x40)) warnings = warnings + 1;
-            good = ichaus_frame_crc6(position << 2 | frame[4] >> 6) == (frame[4] & 0x3F);
+            good &= ichaus_frame_crc6(position << 2 | frame[4] >> 6) == (frame[4] & 0x3F);
         }
         int32_t difference = static_cast<int32_t>((position - last) << 8) >> 8;
         if constexpr (type == IcHausType::MU) {
             // No checksum. What can be told is a position that the rotor cannot
             // have reached: 1/64 turn between two samples. Three in a row are real.
             constexpr int32_t step_max = 1 << 18;
-            if (started && (difference > step_max || difference < -step_max) && rejected < 3) {
+            if (!good) {
+                // not one of the three
+            } else if (started && (difference > step_max || difference < -step_max) && rejected < 3) {
                 rejected++;
                 good = false;
             } else {

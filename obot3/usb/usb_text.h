@@ -14,11 +14,12 @@
 //   time_us(text)          how long that takes at the most, if it is more than
 //                          the 10 ms that a host waits without being told, or 0
 
-struct {
+struct USBTextPacket {
     uint8_t data[64];
     uint32_t length;
     volatile bool pending;
-} usb_text_packet;      // one: a host waits for the answer to a packet before it sends the next
+};
+inline USBTextPacket usb_text_packet;      // one: a host waits for the answer to a packet before it sends the next
 
 inline void usb_text_received(const uint8_t* data, uint32_t length) {
     std::memcpy(usb_text_packet.data, data, length);

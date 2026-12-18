@@ -57,6 +57,7 @@ struct MotorBoardConfig {
         .csa_gain = drv8323::CSAGain::X10,
         .sense_level = drv8323::SenseLevel::V_0_25,
     };
+    bool has_gate_driver = true;            // false: a board without one, whose pins may be something else
     bool gate_driver_answers = true;        // false: a board whose gate driver can not be read, so its settings are not checked
     float bias_max = 5;                     // A: a current sensor whose zero is farther off than this is broken
     float current_max = 0;                  // A, a phase above this in two readings in a row is a fault. 0: none
@@ -313,6 +314,7 @@ struct GateDriverIO {
         return Reply{sched};
     }
     static void enable(bool on) {
+        if constexpr (!board_config.has_gate_driver) return;
         if (on) gpio_set(gpio_port<'C'>(), 13);
         else gpio_clear(gpio_port<'C'>(), 13);
     }

@@ -74,12 +74,15 @@ struct BoardSensorPolicy {
     volatile uint32_t count = 0;
 };
 
+volatile bool calibration_busy = false;     // the flash is: the motor stays off
+
 struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand> {
     using Controllers = MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand>;
     template <typename Status>
     typename Status::ExpectedCommand update(const Status& s) {
         uint32_t count;
-        const obot::MotorCommand host = HostCommand::latest.read(count);
+        obot::MotorCommand host = HostCommand::latest.read(count);
+        if (calibration_busy) host.mode_desired = obot::OPEN;
         SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
         SupervisedCommand::count = count;
         auto foc = Controllers::update(s);
@@ -195,6 +198,8 @@ MotorCalibration calibration_data;
 
 volatile bool zero_known = false;           // the electrical zero in use is one that was stored or found
 volatile bool encoder_ok = false, bias_fault = false;
+volatile float stored_bias[3];              // A, the current bias of the calibration in use, as a whole
+volatile bool stored_bias_known = false;
 volatile float align_difference = 0;        // electrical degrees from the stored zero to the one found last
 volatile uint32_t alignments = 0;
 
@@ -205,6 +210,11 @@ void calibration_apply() {
     auto& s = fast_loop.sensors;
     s.position_zero = c.has(C::POSITION_ZERO) ? c.position_zero : 0;
     if (c.has(C::RESISTANCE) && c.resistance > 0) winding.resistance_25 = c.resistance;
+    stored_bias_known = false;              // the main loop compares with it
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    for (int i = 0; i < 3; i++) stored_bias[i] = c.current_bias[i];
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    stored_bias_known = c.has(C::CURRENT_BIAS);
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
         s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
@@ -267,22 +277,30 @@ void main_loop_sense() {
     constexpr float divider = 13.7f / (215 + 13.7f);
     constexpr float vbus_alpha = .01f, zero_alpha = .002f, run_alpha = .0001f;     // 16 Hz, 3 Hz, 0.16 Hz
     auto& s = fast_loop.sensors;
-    static bool started;
+    static bool started, bias_started;
     const float vbus = adc_read<1>() * (v3v3 / 4096 / divider);
     s.vbus = started ? s.vbus + vbus_alpha * (vbus - s.vbus) : vbus;
-    if (!started) {
-        // close to it from the first reading on
-        for (int i = 0; i < 3; i++) s.bias[i] = s.zero_reading(i);
-        started = true;
+    started = true;
+    // Without its supply or its enable the gate driver's amplifiers are at 0 V, which is 82 A
+    // on a wheel: nothing to learn from, and after it the zero is measured anew
+    if (!gate_driver_ready || s.vbus < board_config.supervisor.bus_voltage_min) {
+        bias_started = false;
+        supervisor.current_zero_known = false;
+        return;
     }
     if (fast_loop.output.mode == FOCMode::BRAKE) return;
+    if (!bias_started) {
+        // close to it from the first reading on
+        for (int i = 0; i < 3; i++) s.bias[i] = s.zero_reading(i);
+        bias_started = true;
+    }
     const float alpha = supervisor.current_zero_known ? run_alpha : zero_alpha;
     constexpr float change_max = 2;                 // A against the stored one
     bool bad = false;
     for (int i = 0; i < 3; i++) {
         s.bias[i] = s.bias[i] + alpha * (s.zero_reading(i) - s.bias[i]);
         bad |= fabsf2(s.bias[i]) > board_config.bias_max;
-        if (calibration_data.has(MotorCalibration::CURRENT_BIAS)) bad |= fabsf2(s.bias[i] - calibration_data.current_bias[i]) > change_max;
+        if (stored_bias_known) bad |= fabsf2(s.bias[i] - stored_bias[i]) > change_max;
     }
     if (bad && supervisor.current_zero_known) bias_fault = true;       // not while the filter still comes from its first reading
 }
@@ -362,7 +380,8 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //   name, config, serial, version, messages_version
 //   <variable>, <variable>=<value>, api_length, api_name=<n>, help
 //   cal_save, cal_load, cal_erase       see calibration/calibration_text.h. The values
-//                                       are used from a cal_load or the next start on
+//                                       are used from a cal_load or the next start on,
+//                                       and those in use stay after a cal_erase until then
 //   cal_take                            the electrical zero and the current bias in use
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
@@ -661,8 +680,15 @@ void text_request(const char* request, TextOut& out) {
             out.put(variable.name);
             out.put('\n');
         }
-    } else if (calibration_request<Calibration>(request, calibration_data, motor_off, out)) {
-        if (motor_off && is("cal_load")) calibration_apply();
+    } else if (is("cal_save") || is("cal_load") || is("cal_erase")) {
+        // off, and it stays off until the flash is done
+        calibration_busy = motor_off;
+        const uint32_t count = main_loop.sensors.count, start = get_clock();
+        while (motor_off && main_loop.sensors.count - count < 2 && get_clock() - start < CPU_FREQUENCY_HZ / 1000);
+        const bool still_off = motor_off && fast_loop.output.mode == FOCMode::OPEN;
+        calibration_request<Calibration>(request, calibration_data, still_off, out);
+        if (still_off && is("cal_load")) calibration_apply();
+        calibration_busy = false;
     } else {
         text_variable_request(text_variables, request, out);
     }
@@ -733,6 +759,7 @@ bool amplifiers_at_zero() {
 // start and whenever it comes back: without it they are lost
 GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
     uint32_t good = 0;
+    if constexpr (!board_config.has_gate_driver) co_return;
     while (true) {
         co_await sched.async_delay_us(10'000);
         const float vbus = fast_loop.sensors.vbus;

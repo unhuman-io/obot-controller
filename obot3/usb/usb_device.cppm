@@ -120,8 +120,10 @@ class USBDevice {
     // A text reply, from the background. One transfer: the host reads packets
     // until a short one, which is empty if the reply fills its last packet.
     // The data stays in use until text_busy() is false.
+    // With the USB interrupt off: a reset of the bus in here would leave the endpoint
+    // on that it has just taken away. Nothing is sent to an endpoint that the host has halted.
     void send_text(const void* data, uint32_t length) {
-        if (!configured()) return;
+        if (!configured() || !Port::tx_open(usb_text_endpoint)) return;
         text_next_ = static_cast<const uint8_t*>(data);
         text_left_ = length;
         text_end_ = false;
@@ -140,8 +142,7 @@ class USBDevice {
     // ---- from Port::interrupt
 
     void reset() {
-        configuration_ = 0;
-        text_active_ = false;
+        configure(0);
         control_ = Control::IDLE;
         after_status_ = AfterStatus::NOTHING;
         Port::open(0, Port::control);
@@ -157,7 +158,13 @@ class USBDevice {
                 std::memcpy(&request, packet_, sizeof(request));
                 control_ = Control::IDLE;           // a setup packet ends whatever was before it
                 after_status_ = AfterStatus::NOTHING;
-                if (!serve(request)) Port::tx_stall(0);
+                if (!serve(request)) {
+                    // both ways: what the host sends with such a request is not taken either.
+                    // The next setup packet comes through and ends it
+                    Port::tx_stall(0);
+                    Port::rx_stall(0);
+                    return;
+                }
             }
             // else the empty packet with which the host ends a read
             Port::rx_accept(0);

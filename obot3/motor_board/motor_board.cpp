@@ -447,8 +447,9 @@ void text_request(const char* request, TextOut& out) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
     } else if (std::strncmp(request, "api_name=", 9) == 0) {
         uint32_t index = 0;
-        std::from_chars(request + 9, request + std::strlen(request), index);
-        if (index < std::size(text_variables)) out.put(text_variables[index].name);
+        const char* const end = request + std::strlen(request);
+        const auto number = std::from_chars(request + 9, end, index);
+        if (number.ec == std::errc{} && number.ptr == end && index < std::size(text_variables)) out.put(text_variables[index].name);
     } else if (is("help")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
         out.put(" variables:\n");

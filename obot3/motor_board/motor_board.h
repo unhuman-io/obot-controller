@@ -268,7 +268,9 @@ constexpr auto board_tim_init = []() consteval {
 
 struct GateDriverIO {
     static void wait_ns_400() {
-        for (int i = 0; i < 100; i++) __asm__ volatile("");
+        // 590 ns at the least. With an empty asm instead of the nop llvm leaves nothing of
+        // this, and the driver now and then took a wrong setting
+        for (int i = 0; i < 100; i++) __asm__ volatile("nop");
     }
     static void transfer_start(uint16_t word) {
         SPI1->CR2 = 15 << SPI_CR2_DS_Pos;

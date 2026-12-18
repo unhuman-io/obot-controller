@@ -713,9 +713,9 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             GateDriverIO::enable(true);
             co_await sched.async_delay_us(10'000);      // its wake up
             uint32_t errors = 0;
-            // Its settings are not always taken. On a board where they can not be read
-            // back the amplifiers tell: one in 24 starts of the CI's motor had them at
-            // 3.0 V, their zero in the mode for one direction. Off and on again resets it
+            // On a board where the settings can not be read back the amplifiers tell
+            // whether they were taken: with a wrong one they were at 3.0 V once, their zero
+            // in the mode for one direction. Off and on again resets the driver
             for (int n = 0;; n++) {
                 errors = gate_driver_configure();
                 co_await sched.async_delay_us(2'000);

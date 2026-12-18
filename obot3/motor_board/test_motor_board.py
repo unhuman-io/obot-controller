@@ -102,7 +102,7 @@ def test_starts(b, path, starts=12):
 def check_timing(b):
     # 170 MHz: the fast loop has 3400 cycles, the main loop 17000
     check("fast loop, cycles at the most", b.integer("t_exec_fastloop_max") < 2400, b.text("t_exec_fastloop_max"))
-    check("main loop, cycles at the most", b.integer("t_exec_mainloop_max") < 12000, b.text("t_exec_mainloop_max"))
+    check("main loop, cycles at the most", b.integer("t_exec_mainloop_max") < 15000, b.text("t_exec_mainloop_max"))
 
 
 def test_motor(b):

@@ -84,15 +84,22 @@ class WindingTemperature {
     // In every pass of the main loop. The result is the d current that goes on top of the command
     float update(const WindingInput& in) {
         if constexpr (param.resistance_25 == 0) return 0;
-        velocity_ += velocity_alpha * (in.velocity - velocity_);
-        velocity_desired_ += velocity_alpha * (in.velocity_desired - velocity_desired_);     // as late as the measured one
-        model(in.i_d * in.i_d + in.i_q * in.i_q);
-        if (!in.controlled) {
-            if (step_ != 0) finish(STOPPED);
-            since_ = since_ < 1e6f ? since_ + dt : since_;
+        // the slow part every tenth time: the main loop has no cycles to give away
+        if (++tick_ >= divider) {
+            tick_ = 0;
+            velocity_ += velocity_alpha * (in.velocity - velocity_);
+            velocity_desired_ += velocity_alpha * (in.velocity_desired - velocity_desired_);    // as late as the measured one
+            model(in.i_d * in.i_d + in.i_q * in.i_q);
+        } else if (step_ == 0) {
             return 0;
         }
-        since_ += dt;
+        const float passed = step_ == 0 ? divider * dt : dt;
+        if (!in.controlled) {
+            if (step_ != 0) finish(STOPPED);
+            since_ = since_ < 1e6f ? since_ + passed : since_;
+            return 0;
+        }
+        since_ += passed;
         const bool quiet = std::fabs(velocity_) < param.velocity_max && std::fabs(in.i_q) < param.current_max;
         if (step_ == 0) {
             const bool due = probe_request || (probe_period > 0 && since_ > (probes == 0 ? first_probe : probe_period));
@@ -150,7 +157,8 @@ class WindingTemperature {
  private:
     static constexpr float ramp = .05f, settle = .05f, average = .1f;       // s
     static constexpr float first_probe = 1;
-    static constexpr float velocity_alpha = 2 * 3.14159f * 20 * dt;
+    static constexpr uint32_t divider = 10;
+    static constexpr float velocity_alpha = 2 * 3.14159f * 20 * dt * divider;
     struct Sum {
         float voltage = 0, current = 0;
         uint32_t n = 0;
@@ -174,12 +182,12 @@ class WindingTemperature {
     void model(float current_squared) {
         const float r = resistance_25 * (1 + param.temperature_coefficient * (temperature - 25));
         const float heat = 1.5f * r * current_squared;
-        const float rise = dt / param.heat_capacity;
-        // a float's last digit is more than what a step of the main loop adds
+        const float rise = divider * dt / param.heat_capacity;
+        // a float's last digit is more than what one step adds
         pending_ += rise * (heat - (temperature - param.ambient) / param.thermal_resistance);
         const float wrong = param.model_error * rise * heat;
         pending_deviation_ += wrong;
-        if (++steps_ < 1000) return;
+        if (++steps_ < 100) return;
         steps_ = 0;
         temperature = temperature + pending_;
         pending_ = 0;
@@ -205,7 +213,7 @@ class WindingTemperature {
         since_ = 0;
     }
 
-    uint32_t step_ = 0, steps_ = 0;
+    uint32_t step_ = 0, steps_ = 0, tick_ = 0;
     float since_ = 0, velocity_ = 0, velocity_desired_ = 0;
     Sum sum_[2];
     float variance_ = 400;                  // (20 deg C)^2: at the start the motor may be hot

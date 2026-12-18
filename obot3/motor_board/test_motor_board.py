@@ -69,6 +69,35 @@ def show_board(b):
     b.show("t_exec_fastloop", "t_exec_fastloop_max", "t_period_fastloop", "t_exec_mainloop", "t_exec_mainloop_max")
 
 
+def show_driver(b):
+    """What the gate driver's pins and its SPI are at, for a start that failed."""
+    recorder = Recorder(b.text)
+    registers = {"GPIOA MODER": 0x48000000, "GPIOA ODR": 0x48000014, "GPIOA IDR": 0x48000010, "GPIOC MODER": 0x48000800, "GPIOC ODR": 0x48000814,
+                 "GPIOC IDR": 0x48000810, "SPI1 CR1": 0x40013000, "SPI1 CR2": 0x40013004, "SPI1 SR": 0x40013008}
+    print("    " + ", ".join(f"{name} {int.from_bytes(recorder.read(address, 1), 'little'):#x}" for name, address in registers.items()))
+    for _ in range(3):
+        b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "vbus", "drv_fault", "error", "fault_time")
+        time.sleep(0.3)
+
+
+def test_starts(b, path, starts=6):
+    """One start after the other: the gate driver has to come up every time."""
+    good = 0
+    for n in range(starts):
+        try:
+            b.text("reset")
+        except Exception:  # it is gone before it answers
+            pass
+        time.sleep(1.5)
+        b = Board(path)
+        if b.wait_for_run(6) is not None and b.integer("error") == 0:
+            good += 1
+        else:
+            print(f"    start {n}: phase {b.text('phase')}, error {b.integer('error'):#x}")
+            show_driver(b)
+    check("starts after a reset", good == starts, f"{good} of {starts}")
+
+
 def check_timing(b):
     # 170 MHz: the fast loop has 3400 cycles, the main loop 17000
     check("fast loop, cycles at the most", b.integer("t_exec_fastloop_max") < 2400, b.text("t_exec_fastloop_max"))
@@ -80,6 +109,7 @@ def test_motor(b):
     show_board(b)
     check("started: current zero, alignment", started is not None, started)
     if started is None:
+        show_driver(b)
         return
     check("no error", b.integer("error") == 0, hex(b.integer("error")))
     check("gate driver", b.integer("drv_ready") == 1 and b.integer("drv_fault") == 0)
@@ -195,6 +225,8 @@ def main():
         {"motor": test_motor, "encoder": test_encoder}[kind](b)
     finally:
         b.send(motor.ModeDesired.Open)
+    if kind == "motor":
+        test_starts(b, path)
     if failures:
         sys.exit(f"motor board: {len(failures)} failures")
     print("motor board: ok")

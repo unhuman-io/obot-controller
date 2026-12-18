@@ -13,8 +13,8 @@ constexpr MotorBoardConfig board_config = {
     .gate_driver_answers = false,           // reads 0 on this board, for the obot_g474 firmware too
     .foc = {
         .num_poles = 1,
-        .pi_d = {.kp = 7, .ki = .5f, .ki_limit = 8, .command_max = 10},
-        .pi_q = {.kp = 7, .ki = .5f, .ki_limit = 8, .command_max = 10},
+        .pi_d = {.kp = 4.667f, .ki = .3333f, .ki_limit = 5.333f, .command_max = 6.667f},
+        .pi_q = {.kp = 4.667f, .ki = .3333f, .ki_limit = 5.333f, .command_max = 6.667f},
         .current_filter_frequency_hz = 20000,
     },
     .controller = {

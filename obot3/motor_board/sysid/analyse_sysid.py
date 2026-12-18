@@ -1,7 +1,6 @@
 """The motor out of the recordings of measure_sysid.py: analyse_sysid.py <in.npz> [plot.png]
 
-The firmware's i_d, i_q are peaks of the phase currents, and its v_d, v_q 3/2 of the peaks of
-the phase voltages: their products are the power, so the volts per rad/s are the Nm per A."""
+Units: peak A and peak V of a phase. The Nm per A are 3/2 of the volts per rad/s."""
 import sys
 import numpy as np
 from scipy import optimize, signal
@@ -59,7 +58,7 @@ def speeds(data, cpr):
     (kt, r, offset), res, *_ = np.linalg.lstsq(np.c_[w, i, np.ones_like(w)], v, rcond=None)
     (kt2, side), *_ = np.linalg.lstsq(np.c_[w, np.sign(w)], v, rcond=None)     # everything that has only the direction in one
     (viscous, coulomb, bias), *_ = np.linalg.lstsq(np.c_[w, np.sign(w), np.ones_like(w)], i, rcond=None)
-    return dict(table=np.c_[w, t[:, 1:]], Kt=kt2, side=side, Kt_with_R=kt, R_with=r, viscous=viscous, coulomb=coulomb, bias=bias, sign=sign)
+    return dict(table=np.c_[w, t[:, 1:]], Kt=1.5 * kt2, side=side, Kt_with_R=1.5 * kt, R_with=r, viscous=viscous, coulomb=coulomb, bias=bias, sign=sign)
 
 
 def mechanical(data, name, decimation, cpr, sign):
@@ -92,6 +91,8 @@ def coast(data, cpr):
 
 def analyse(data):
     cpr = int(data["cpr"])
+    if "phase_volts" not in data:
+        data = {k: v * (2 / 3) if k.endswith(("/v_d", "/v_q")) else v for k, v in data.items()}
     out = {}
     for axis in ("i_d", "i_q"):
         if any(k.startswith("current/" + axis) for k in data):
@@ -113,8 +114,7 @@ def report(out):
     for axis in ("i_d", "i_q"):
         if axis in out:
             o = out[axis]
-            print("%s: R %.3f ohm, L %.3f mH in the firmware's volts (phase: %.3f ohm, %.3f mH), delay %.2f periods, fit over %d frequencies" %
-                  (axis, o["R"], 1e3 * o["L"], o["R"] * 2 / 3, o["L"] * 2e3 / 3, o["delay"], o["used"]))
+            print("%s: phase %.3f ohm, %.3f mH, delay %.2f periods, fit over %d frequencies" % (axis, o["R"], 1e3 * o["L"], o["delay"], o["used"]))
             for f in (100, 500, 1000, 2000, 5000, 10000):
                 n = np.argmin(abs(o["f"] - f))
                 print("   %6.0f Hz  %.4f A/V %6.1f deg, model %.4f %6.1f, coherence %.2f" % (o["f"][n], abs(o["h"][n]), np.degrees(np.angle(o["h"][n])), abs(o["model"][n]), np.degrees(np.angle(o["model"][n])), o["coherence"][n]))

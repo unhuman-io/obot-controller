@@ -69,5 +69,6 @@ try:
 finally:
     send(OPEN); text("record=0"); text("host_timeout=0.2")
     data["cpr"] = np.array(1 << 24)
+    data["phase_volts"] = np.array(1)           # v_d, v_q are peak volts of a phase. Recordings without this have 3/2 of them
     for n in ("t_exec_fastloop_max", "t_exec_mainloop_max", "mcrc_cnt", "vbus", "Tmicro", "ikp", "iki", "vvel_filter", "voutput_filter", "name"): print(n, text(n).strip("\0\n"), end="  ")
     np.savez_compressed(out, **data); print("\nsaved", len(data), "arrays; error", text("error").strip("\0\n"))

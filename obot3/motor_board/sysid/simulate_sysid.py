@@ -2,7 +2,7 @@
 import numpy as np
 from analyse_sysid import analyse, report
 
-R, L, KT, J, TC, B = 0.9, 1.1e-3, 1.2, 0.045, 0.12, 0.01      # in the firmware's volts
+R, L, KT, J, TC, B = 0.9, 1.1e-3, 1.2, 0.045, 0.12, 0.01      # of a phase, KT 3/2 of its back emf
 DT, CPR = 1 / 50000.0, 1 << 24
 rng = np.random.default_rng(1)
 
@@ -31,11 +31,11 @@ class Sim:
             e = amplitude * self.prbs(hold) if axis else 0.0
             want = np.array([e if axis == "i_d" else 0.0, self.command + (e if axis == "i_q" else 0.0)]) if on else np.zeros(2)
             err = want - self.filtered; self.integral = np.clip(self.integral + .1 * err, -8, 8)
-            v = np.clip(2.5 * err + self.integral, -10, 10) if on else np.array([0, KT * self.w])
+            v = np.clip(2.5 * err + self.integral, -10, 10) if on else np.array([0, KT / 1.5 * self.w])
             if n % decimation == 0: rows.append((e, self.filtered[0], self.filtered[1], v[0], v[1], want[1], enc))
             # v is on the motor from 3/4 of a period later on: the pwm's update after the sampling
             for part, u in ((.25, self.v), (.75, v)):
-                a1 = np.exp(-R * DT * part / L); back = np.array([0, KT * self.w])
+                a1 = np.exp(-R * DT * part / L); back = np.array([0, KT / 1.5 * self.w])
                 self.i = a1 * self.i + (1 - a1) / R * (u - back)
             if not on: self.i[:] = 0
             self.v = v
@@ -44,9 +44,9 @@ class Sim:
         return np.array(rows)
 
 
-data = {"cpr": np.array(CPR)}
+data = {"cpr": np.array(CPR), "phase_volts": np.array(1)}
 def take(name, steps, w, names, **k):
-    s = Sim(); s.w = w; s.vi = (TC * np.sign(w) + B * w) / KT; s.integral = np.array([0, KT * w])
+    s = Sim(); s.w = w; s.vi = (TC * np.sign(w) + B * w) / KT; s.integral = np.array([0, KT / 1.5 * w])
     s.run(3000, w, k.get("axis"), k.get("amplitude", 0), k.get("hold", 1))
     rows = s.run(steps, w, **k)
     col = dict(excitation=0, i_d=1, i_q=2, v_d=3, v_q=4, i_q_desired=5, encoder=6)

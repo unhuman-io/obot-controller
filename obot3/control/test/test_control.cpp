@@ -24,8 +24,8 @@ constexpr float fast_dt = 1.f / 50000, main_dt = 1.f / 10000;
 constexpr float num_poles = 14;
 constexpr FOCParam foc_param = {
     .num_poles = num_poles,
-    .pi_d = {.kp = 2, .ki = .1f, .ki_limit = 10, .command_max = 10},
-    .pi_q = {.kp = 2, .ki = .1f, .ki_limit = 10, .command_max = 10},
+    .pi_d = {.kp = 1.333f, .ki = .06667f, .ki_limit = 6.667f, .command_max = 6.667f},
+    .pi_q = {.kp = 1.333f, .ki = .06667f, .ki_limit = 6.667f, .command_max = 6.667f},
     .current_filter_frequency_hz = 40000,
 };
 constexpr MotorControllerParam controller_param = {
@@ -255,18 +255,40 @@ int main() {
         CHECK(std::fabs(rig.status.fast_loop.controller.i_q - rig.motor.i_q) < .05f, "current mode: measured i_q %g", rig.status.fast_loop.controller.i_q);
     }
 
-    // voltage mode: v_q passes through. The inverse transform is the
-    // transpose of the forward one, as in motorlib, so 2/3 of v_q reaches
-    // the motor's q axis: steady state i_q = (2/3 v_q - emf) / R
+    // voltage mode: v_q passes through, in the volts of a phase: steady state
+    // i_q = (v_q - emf) / R
     {
         Rig<> rig;
         HostCommand::command = {};
         HostCommand::command.mode_desired = obot::VOLTAGE;
-        HostCommand::command.voltage.voltage_desired = .25f;
+        HostCommand::command.voltage.voltage_desired = .1667f;
         rig.run(.004f);
-        CHECK(std::fabs(rig.status.fast_loop.controller.v_q - .25f) < 1e-4f, "voltage mode: v_q %g", rig.status.fast_loop.controller.v_q);
-        const float expected = ((2.f / 3) * .25f - Motor::kt * rig.motor.velocity) / Motor::R;
+        CHECK(std::fabs(rig.status.fast_loop.controller.v_q - .1667f) < 1e-4f, "voltage mode: v_q %g", rig.status.fast_loop.controller.v_q);
+        const float expected = (.1667f - Motor::kt * rig.motor.velocity) / Motor::R;
         CHECK(std::fabs(rig.motor.i_q - expected) < .02f, "voltage mode: i_q %g, expected %g", rig.motor.i_q, expected);
+    }
+
+    // the units: the amplitude of the phase voltages is that of v_d, v_q, that
+    // of the currents that of i_d, i_q, and the power 3/2 of their product
+    {
+        FOC<foc_param, fast_dt> foc;
+        float v_max = 0, i_max = 0, worst_power = 0;
+        for (int n = 0; n < 360; n++) {
+            const float angle = n * std::numbers::pi_v<float> / 180;
+            Measured m;
+            m.motor_electrical_position = angle / num_poles;
+            m.i_a = 2 * std::sin(angle);
+            m.i_b = 2 * std::sin(angle + 2 * std::numbers::pi_v<float> / 3);
+            m.i_c = 2 * std::sin(angle - 2 * std::numbers::pi_v<float> / 3);
+            const FOCStatus s = foc.update({.mode = FOCMode::VOLTAGE, .v_q = 3}, m);
+            v_max = std::fmax(v_max, std::fabs(s.v_a));
+            if (n >= 90) i_max = std::fmax(i_max, std::fabs(s.i_q - 2) + std::fabs(s.i_d));     // behind the current filter
+            const float power = s.v_a * m.i_a + s.v_b * m.i_b + s.v_c * m.i_c;
+            worst_power = std::fmax(worst_power, std::fabs(power - 1.5f * 3 * 2));
+        }
+        CHECK(std::fabs(v_max - 3) < 1e-2f, "amplitude of a phase voltage %g for v_q 3", v_max);
+        CHECK(i_max < .05f, "i_q of currents with an amplitude of 2: %g off", i_max);
+        CHECK(worst_power < 1e-2f, "power of the phases against 3/2 v_q i_q: %g off", worst_power);
     }
 
     // phase lock: i_d at electrical angle 0 holds the rotor still. In this

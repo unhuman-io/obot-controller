@@ -4,9 +4,8 @@
 // the robot forward on both sides.
 //
 // Measured on r1 off the ground (sysid/), the wheels within 8 % of each other but for the friction:
-//   Kt            0.66 Nm/A, and V per rad/s
-//   resistance    0.51 ohm, d and q inductance 0.60 and 0.76 mH, in the volts of v_d and v_q:
-//                 2/3 of that is a phase's
+//   Kt            0.66 Nm/A of peak phase current, which is 3/2 of the back emf, 0.44 V per rad/s
+//   resistance    0.34 ohm a phase, d and q inductance 0.40 and 0.51 mH
 //   delay         39 us from a current reading to its voltage
 //   inertia       0.0135 kg m^2 with the tyre, of which 0.005 is the rotor. The tyre is a
 //                 spring of 4200 Nm/rad between them: a resonance at 185 Hz
@@ -17,10 +16,10 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
     c.current_max = 25;
     c.foc = {
         .num_poles = 15,
-        // Half of the obot_g474's kp: the current sensors' noise comes out as half the voltage.
+        // Half of the obot_g474's kp, which is 5 in 3/2 of these volts: the current sensors' noise comes out as half the voltage.
         // ki / kp is the motor's R / L: 590 Hz, 80 degrees of phase margin
-        .pi_d = {.kp = 2.5f, .ki = .04f, .ki_limit = 8, .command_max = 10},
-        .pi_q = {.kp = 2.5f, .ki = .04f, .ki_limit = 8, .command_max = 10},
+        .pi_d = {.kp = 1.667f, .ki = .02667f, .ki_limit = 5.333f, .command_max = 6.667f},
+        .pi_q = {.kp = 1.667f, .ki = .02667f, .ki_limit = 5.333f, .command_max = 6.667f},
         .current_filter_frequency_hz = 20000,
     };
     c.controller = {

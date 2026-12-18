@@ -323,9 +323,9 @@ struct BoardMeasurement {
 // loop's values of one pwm period, kept up to date while it runs
 struct BoardSignals {
     float i_a, i_b, i_c;                    // A, as measured
-    float i_d, i_q;                         // A, behind the current filter
+    float i_d, i_q;                         // peak A of a phase, behind the current filter
     float i_d_desired, i_q_desired;         // A, with the test signal
-    float v_d, v_q;                         // V, of the pwm period after the next edge
+    float v_d, v_q;                         // peak V of a phase, of the pwm period after the next edge
     float vbus;                             // V
     float excitation;                       // the test signal
     float electrical_position;              // rad at the motor

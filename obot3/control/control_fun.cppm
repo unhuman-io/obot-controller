@@ -108,6 +108,47 @@ class SecondOrderLowPassFilter {
     FirstOrderLowPassFilter low_pass_1_, low_pass_2_;
 };
 
+// Takes a resonance out of a loop: the gain is zero_damping / damping at the
+// frequency and 1 far from it. damping is the width, and what it costs in
+// phase below. frequency_hz 0: no filter.
+struct NotchParam {
+    float frequency_hz = 0, zero_damping = 0, damping = 0;
+};
+class NotchFilter {
+ public:
+    constexpr NotchFilter(float dt, const NotchParam& param = {}) { set(dt, param); }
+    constexpr void set(float dt, const NotchParam& param) {
+        param_ = param;
+        // tan of half the angle per step, by its series: 1e-5 off at a tenth of the rate
+        const float x = std::numbers::pi_v<float> * param.frequency_hz * dt, x2 = x * x;
+        on_ = x > 0 && x < .5f && param.damping > 0;
+        if (!on_) return;
+        const float k = x * (1 + x2 * (1.f / 3 + x2 * (2.f / 15 + x2 * (17.f / 315)))), k2 = k * k;
+        const float scale = 1 / (1 + 2 * param.damping * k + k2);
+        b0_ = (1 + 2 * param.zero_damping * k + k2) * scale;
+        b2_ = (1 - 2 * param.zero_damping * k + k2) * scale;
+        a1_ = 2 * (k2 - 1) * scale;     // b1 too
+        a2_ = (1 - 2 * param.damping * k + k2) * scale;
+    }
+    constexpr void init(float value) {
+        s1_ = value * (1 - b0_);
+        s2_ = value * (b2_ - a2_);
+    }
+    constexpr float update(float value) {
+        if (!on_) return value;
+        const float out = b0_ * value + s1_;
+        s1_ = a1_ * (value - out) + s2_;
+        s2_ = b2_ * value - a2_ * out;
+        return out;
+    }
+    constexpr const NotchParam& param() const { return param_; }
+
+ private:
+    NotchParam param_{};
+    bool on_ = false;
+    float b0_ = 1, b2_ = 0, a1_ = 0, a2_ = 0, s1_ = 0, s2_ = 0;
+};
+
 // limit per step, 0: no limit
 class RateLimiter {
  public:

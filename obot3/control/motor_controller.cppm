@@ -24,6 +24,7 @@ struct MotorControllerParam {
     // its position by the velocity times this.
     float position_extrapolation_time = 0;
     PIDParam velocity{};                        // rad/s -> A
+    NotchParam velocity_notch{};                // on the measured velocity
     float acceleration_limit = 0;               // rad/s^2 on the desired velocity, 0: none
     PIDParam torque{};                          // Nm -> A
     PIDParam impedance{};                       // rad -> Nm, kp and kd are the default stiffness and damping
@@ -56,19 +57,30 @@ class VelocityController {
     void init(float motor_position) {
         controller_.init(0);    // can only switch into this mode at zero velocity without glitch
         last_motor_position_ = motor_position;
+        notch_.init(velocity_filter_.get_value());
     }
     float step(const obot::MotorCommand& command, float motor_position) {
         const float difference = param.rollover == 0 ? motor_position - last_motor_position_ : wrap1_diff(motor_position, last_motor_position_, param.rollover);
         last_motor_position_ = motor_position;
-        const float velocity_measured = velocity_filter_.update(difference / dt);
+        const float velocity_measured = notch_.update(velocity_filter_.update(difference / dt));
         return controller_.step(command.velocity_desired, 0, velocity_measured, acceleration_limit) + command.current_desired;
     }
-    PIDController& pid() { return controller_; }    // for tuning
+    // for tuning
+    PIDController& pid() { return controller_; }
+    void set_velocity_filter_frequency(float frequency_hz) { velocity_filter_.set_frequency(dt, frequency_hz); }
+    float get_velocity_filter_frequency() const { return velocity_filter_.get_frequency(dt); }
+    void set_notch(const NotchParam& notch) {
+        notch_.set(dt, notch);
+        notch_.init(velocity_filter_.get_value());
+    }
+    const NotchParam& get_notch() const { return notch_.param(); }
+
  private:
     static constexpr float acceleration_limit = param.acceleration_limit == 0 ? control_infinity : param.acceleration_limit;
     float last_motor_position_ = 0;
     PIDController controller_{dt, param.velocity};
     FirstOrderLowPassFilter velocity_filter_{dt, param.velocity.velocity_filter_frequency_hz};
+    NotchFilter notch_{dt, param.velocity_notch};
 };
 
 template <MotorControllerParam param, float dt>

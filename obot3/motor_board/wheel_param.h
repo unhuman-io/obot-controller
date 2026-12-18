@@ -26,6 +26,9 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
     c.controller = {
         .position = {.kp = 200, .kd = 4, .command_max = 5, .velocity_filter_frequency_hz = 400},
         .velocity = {.kp = 4, .ki = 200, .ki_limit = 4, .command_max = 5, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
+        // The motor against its tyre: 185 Hz in the air and 190 to 200 on the floor. Without this the
+        // velocity loop amplifies it, 3 to 4 times on the floor
+        .velocity_notch = {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f},
         // rad/s^2. Out of the way: obot-rtd limits how fast the speed that it sends changes
         .acceleration_limit = 100,
     };

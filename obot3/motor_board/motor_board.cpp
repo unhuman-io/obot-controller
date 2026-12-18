@@ -341,6 +341,14 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
     text_int(name, [] { return static_cast<int64_t>(calibration_data.member); }, [](int64_t v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
 #define CALIBRATION_FLOAT(name, member, bit) \
     text_float(name, [] { return calibration_data.member; }, [](float v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
+// The main loop's filter: it is changed between two of its passes
+#define NOTCH(name, member) \
+    text_float(name, [] { return main_loop.controller.velocity_controller.get_notch().member; }, [](float v) { \
+        NotchParam notch = main_loop.controller.velocity_controller.get_notch(); \
+        notch.member = v; \
+        NVIC_DisableIRQ(HRTIM1_Master_IRQn); \
+        main_loop.controller.velocity_controller.set_notch(notch); \
+        NVIC_EnableIRQ(HRTIM1_Master_IRQn); })
 constexpr TextVariable text_variables[] = {
     // the calibration: setting one marks it as valid
     CALIBRATION_INT("cal_electrical_zero", electrical_zero, ELECTRICAL_ZERO),
@@ -370,7 +378,10 @@ constexpr TextVariable text_variables[] = {
     TUNE("vki", main_loop.controller.velocity_controller.pid().ki_),
     TUNE("vki_limit", main_loop.controller.velocity_controller.pid().ki_limit_),
     TUNE("vmax", main_loop.controller.velocity_controller.pid().command_max_),
-    text_float("vvel_filter", [] { return main_loop.controller.velocity_controller.pid().get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_velocity_filter_frequency(hz); }),
+    text_float("vvel_filter", [] { return main_loop.controller.velocity_controller.get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.set_velocity_filter_frequency(hz); }),
+    NOTCH("vnotch", frequency_hz),                      // Hz, 0: none
+    NOTCH("vnotch_zero", zero_damping),
+    NOTCH("vnotch_damping", damping),
     text_float("voutput_filter", [] { return main_loop.controller.velocity_controller.pid().get_output_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_output_filter_frequency(hz); }),
     text_float("iq_filter", [] { return fast_loop.controller.get_current_filter_frequency(); }, [](float hz) { fast_loop.controller.set_current_filter_frequency(hz); }),
 
@@ -434,6 +445,7 @@ constexpr TextVariable text_variables[] = {
     READ_INT("usb_resets", USBPort::resets),
 };
 #undef TUNE
+#undef NOTCH
 #undef READ
 #undef READ_INT
 #undef FAST_STATUS

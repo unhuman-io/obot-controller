@@ -147,10 +147,12 @@ def test_motor(b):
 
 def test_recorder(b):
     """The memory requests and the recorder, with a test signal on the motor while it turns."""
-    check("the recorder took the alignment", b.integer("record_state") == 3 and b.integer("record_count") == 1500, b.text("record_state"))
+    check("the recorder took the alignment", b.integer("record_state") == 3 and b.integer("record_count") == 2730, b.text("record_count"))
     recorder = Recorder(b.text)
-    current = recorder.read(recorder.block["buffer"][0], 1500 * 6)
-    check("with its current", max(abs(x[0]) for x in struct.iter_unpack("<4f2I", current)) > 0.1)
+    raw = recorder.read(recorder.block["buffer"][0], 2730 * 6)
+    current = [x[0] for x in struct.iter_unpack("<4f2I", raw)]
+    begin, end = sum(current[:100]) / 100, sum(current[-100:]) / 100
+    check("with its current, which comes up, A", abs(begin) < 0.1 and 0.5 < abs(end) < 0.9, (begin, end))
     check("memory that is not there", b.text("$m30000000,4") == "E14", b.text("$m30000000,4"))
 
     b.send(motor.ModeDesired.Velocity, 5)

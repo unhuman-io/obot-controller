@@ -514,9 +514,10 @@ bool recorder_start() {
     });
 }
 
-// At the start: what the alignment does, for a motor that doesn't start
+// At the start: the first 0.65 s of the alignment, in which its current comes up,
+// for a motor that doesn't start
 void recorder_wait_for_alignment() {
-    recorder.config = {.channels = 6, .decimation = 1, .samples = 1500, .lead = 1, .on_trigger = 1};
+    recorder.config = {.channels = 6, .decimation = 12, .samples = Recorder::words / 6, .lead = 1, .on_trigger = 1};
     const void* channels[] = {&signals.i_a, &signals.i_b, &signals.i_c, &signals.v_d, &signals.frame[0], &signals.frame[1]};
     for (uint32_t i = 0; i < std::size(channels); i++) recorder.config.address[i] = static_cast<Recorder::Word*>(channels[i]);
     recorder_start();

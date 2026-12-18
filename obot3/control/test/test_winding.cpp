@@ -28,6 +28,7 @@ constexpr WindingParam param = {
 struct Motor {
     float temperature = 25, resistance_25 = .15f;
     float angle = 1, velocity = 0, i_q = .2f, bus = 41, zero_error = 0;     // electrical rad of the zero
+    float velocity_desired = 0;
     float deadband_scale = 1;                                               // of what the firmware's table has
     float noise = 0;
     std::mt19937 random{1};
@@ -41,7 +42,7 @@ struct Motor {
         std::normal_distribution<float> n(0, 1);
         const float v = resistance() * i_d + e_d + .44f * velocity * std::sin(zero_error);
         angle += velocity * dt;
-        return {.i_d = i_d + noise * .03f * n(random), .i_q = i_q + noise * .03f * n(random), .v_d = v + noise * .05f * n(random), .electrical_position = angle, .velocity = velocity + noise * .5f * n(random), .bus_voltage = bus, .controlled = true};
+        return {.i_d = i_d + noise * .03f * n(random), .i_q = i_q + noise * .03f * n(random), .v_d = v + noise * .05f * n(random), .electrical_position = angle, .velocity = velocity + noise * .5f * n(random), .velocity_desired = velocity_desired, .bus_voltage = bus, .controlled = true};
     }
 };
 
@@ -76,7 +77,7 @@ int main() {
             Motor m;
             m.temperature = temperature;
             m.angle = n * .035f;
-            m.velocity = n % 3 - 1;
+            m.velocity = m.velocity_desired = n % 3 - 1;
             m.zero_error = .17f;
             m.noise = 1;
             const float largest = probe(w, m);
@@ -149,9 +150,9 @@ int main() {
         CHECK(w.probes == 1, "%u probes in the first 5 s", static_cast<unsigned>(w.probes));
         run(130);
         CHECK(w.probes == 3, "%u probes after 135 s", static_cast<unsigned>(w.probes));
-        m.velocity = 5;
+        m.velocity = m.velocity_desired = 5;
         CHECK(run(130) == 0 && w.probes == 3, "none while it turns fast");
-        m.velocity = 0;
+        m.velocity = m.velocity_desired = 0;
         run(1);
         CHECK(w.probes == 4, "and then at once: %u", static_cast<unsigned>(w.probes));
         // switched off in the middle of one
@@ -165,6 +166,16 @@ int main() {
         run(1);
         CHECK(w.result == Winding::MOVED && w.probes == 4, "pushed: %d", w.result);
         m.i_q = .2f;
+        // the d current turns the motor: off within 20 ms
+        w.result = Winding::NONE;
+        w.probe_request = true;
+        run(.4f);
+        CHECK(i_d > 2, "in a probe: %g", i_d);
+        m.velocity = 2;
+        run(.02f);
+        CHECK(i_d == 0 && w.result == Winding::MOVED && w.probes == 4, "it turns: %g A, %d", i_d, w.result);
+        m.velocity = 0;
+        run(.5f);
         // an open phase
         m.resistance_25 = 2;
         w.probe_request = true;

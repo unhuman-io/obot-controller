@@ -52,6 +52,7 @@ struct WindingParam {
     float probe_period = 60;                // s from one to the next while the motor is controlled, 0: on request only
     float velocity_max = 3;                 // rad/s: no probe above it
     float current_max = 2;                  // A of i_q: the same
+    float velocity_error_max = .7f;         // rad/s from the desired velocity: a probe ends at once
     float temperature_coefficient = .00393f;    // 1/K at 25 deg C, copper
     float probe_error = 3;                  // deg C, of one probe
     float model_error = .3f;                // of the heat that the model has wrong
@@ -61,8 +62,12 @@ struct WindingInput {
     float i_d = 0, i_q = 0, v_d = 0;        // measured currents, commanded voltage
     float electrical_position = 0;          // rad at the shaft
     float velocity = 0;                     // rad/s, may be noisy
+    float velocity_desired = 0;
     float bus_voltage = 0;
-    bool controlled = false;                // the current is controlled, and there is nothing against a probe
+    // A position or velocity controller holds the motor. With an electrical zero
+    // that is a few degrees off, a d current makes some torque, which a motor
+    // under current control alone would follow
+    bool controlled = false;
 };
 
 template <WindingParam param, float dt>
@@ -80,6 +85,7 @@ class WindingTemperature {
     float update(const WindingInput& in) {
         if constexpr (param.resistance_25 == 0) return 0;
         velocity_ += velocity_alpha * (in.velocity - velocity_);
+        velocity_desired_ += velocity_alpha * (in.velocity_desired - velocity_desired_);     // as late as the measured one
         model(in.i_d * in.i_d + in.i_q * in.i_q);
         if (!in.controlled) {
             if (step_ != 0) finish(STOPPED);
@@ -97,11 +103,12 @@ class WindingTemperature {
         step_ = step_ + 1;
         // up, level, up, level, down
         const float t = step_ * dt;
-        if (!quiet && t < ramp) {
+        // the d current goes off at once
+        if (std::fabs(velocity_ - velocity_desired_) > param.velocity_error_max || std::fabs(velocity_) > 1.5f * param.velocity_max ||
+            std::fabs(in.i_q) > 1.5f * param.current_max) {
             finish(MOVED);
             return 0;
         }
-        moved_ = moved_ || std::fabs(velocity_) > 1.5f * param.velocity_max || std::fabs(in.i_q) > 1.5f * param.current_max;
         if (t < ramp) return param.probe_low * t / ramp;
         if (t < ramp + settle + average) {
             if (t > ramp + settle) sum(sum_[0], in);
@@ -181,7 +188,6 @@ class WindingTemperature {
         variance_ = deviation * deviation;
     }
     void evaluate() {
-        if (moved_) return finish(MOVED);
         const float current = sum_[1].current / sum_[1].n - sum_[0].current / sum_[0].n;
         const float voltage = sum_[1].voltage / sum_[1].n - sum_[0].voltage / sum_[0].n;
         const float r = voltage / current;
@@ -197,12 +203,10 @@ class WindingTemperature {
         result = r;
         step_ = 0;
         since_ = 0;
-        moved_ = false;
     }
 
     uint32_t step_ = 0, steps_ = 0;
-    float since_ = 0, velocity_ = 0;
-    bool moved_ = false;
+    float since_ = 0, velocity_ = 0, velocity_desired_ = 0;
     Sum sum_[2];
     float variance_ = 400;                  // (20 deg C)^2: at the start the motor may be hot
     float pending_ = 0, pending_deviation_ = 0;

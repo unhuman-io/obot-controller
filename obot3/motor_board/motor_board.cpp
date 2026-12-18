@@ -47,15 +47,16 @@ void main_loop_done(const obot::MotorStatusRegular& status);
 constexpr bool has_winding = board_config.winding.resistance_25 != 0;
 constinit WindingTemperature<board_config.winding, 1.f / main_loop_frequency_hz> winding{};
 template <typename FastLoopStatus>
-float winding_update(const FastLoopStatus& s, bool current_control) {
+float winding_update(const FastLoopStatus& s, const obot::MotorCommand& command) {
     if constexpr (!has_winding) return 0;
     return winding.update({.i_d = s.controller.i_d,
                            .i_q = s.controller.i_q,
                            .v_d = s.controller.v_d,
                            .electrical_position = s.measured.motor_electrical_position,
                            .velocity = s.measured.motor_velocity,
+                           .velocity_desired = command.velocity_desired,
                            .bus_voltage = s.measured.vbus,
-                           .controlled = current_control && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault});
+                           .controlled = (command.mode_desired == obot::VELOCITY || command.mode_desired == obot::POSITION) && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault});
 }
 
 struct BoardSensorStatus {
@@ -81,7 +82,7 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
         SupervisedCommand::count = count;
         auto foc = Controllers::update(s);
-        if (const float probe = winding_update(s.fast_loop, foc.foc.mode == FOCMode::CURRENT); probe != 0) foc.foc.i_d += probe;
+        if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
 
         obot::MotorStatusRegular out = status.read();
         out.flags.error = supervisor.error();

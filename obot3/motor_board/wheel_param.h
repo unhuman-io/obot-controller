@@ -15,10 +15,7 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
     };
     c.controller = {
         .position = {.kp = 200, .kd = 4, .command_max = 5, .velocity_filter_frequency_hz = 400},
-        // The stiffness is in kp and ki. The filters, 400 Hz in the obot_g474 firmware, are for the
-        // encoder's noise. On r1 off the ground, both and the halved current gains: 77 % less voltage
-        // noise on the left wheel, 55 % on the right, and 2 to 9 % less stiffness between 20 and 40 Hz
-        .velocity = {.kp = 4, .ki = 200, .ki_limit = 4, .command_max = 5, .velocity_filter_frequency_hz = 200, .output_filter_frequency_hz = 200},
+        .velocity = {.kp = 4, .ki = 200, .ki_limit = 4, .command_max = 5, .velocity_filter_frequency_hz = 400, .output_filter_frequency_hz = 400},
         // rad/s^2. Out of the way: obot-rtd limits how fast the speed that it sends changes
         .acceleration_limit = 100,
     };

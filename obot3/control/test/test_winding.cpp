@@ -123,7 +123,7 @@ int main() {
         double t = 25;
         for (int i = 0; i < 600; i++) t += (1.5 * .15 * (1 + .00393 * (t - 25)) * 25 - (t - 25) / 3) / 150;
         CHECK(std::fabs(w.temperature - t) < .3, "5 A for 600 s: %g against %g", static_cast<double>(w.temperature), t);
-        CHECK(w.deviation() > 20, "it is less sure of it: %g", w.deviation());
+        CHECK(w.deviation() > 10, "it is less sure of it: %g", w.deviation());
         std::printf("5 A for 600 s: %.1f deg C\n", static_cast<double>(w.temperature));
         m.i_q = .2f;
         m.temperature = 60;
@@ -199,15 +199,17 @@ int main() {
         for (float t = 20; t < 100; t += .5f) {
             w.temperature = t;
             const float limit = w.current_limit();
-            CHECK(limit <= last && limit >= 0 && last - limit < .21f, "at %g deg C: %g after %g", t, limit, last);
+            CHECK(limit <= last && limit >= 3 && last - limit < .21f, "at %g deg C: %g after %g", t, limit, last);
             if (t <= 67) CHECK(limit == 8, "at %g deg C: %g", t, limit);
-            if (t >= 87) CHECK(limit == 0, "at %g deg C: %g", t, limit);
+            if (t >= 87) CHECK(limit == 3, "at %g deg C: %g", t, limit);
             last = limit;
         }
         w.temperature = 77;
-        CHECK(std::fabs(w.current_limit() - 4) < 1e-3f, "in the middle: %g", w.current_limit());
+        CHECK(std::fabs(w.current_limit() - 5.5f) < 1e-3f, "in the middle: %g", w.current_limit());
         w.temperature = NAN;
-        CHECK(w.current_limit() == 0, "no temperature: %g", w.current_limit());
+        CHECK(w.current_limit() == 3, "no temperature, but it holds: %g", w.current_limit());
+        w.temperature = 30;
+        CHECK(w.current_limit(80) == 8 && std::fabs(w.current_limit(95) - 5.5f) < 1e-3f && w.current_limit(120) == 3 && w.current_limit(NAN) == 3, "the board's: %g %g %g", w.current_limit(80), w.current_limit(95), w.current_limit(120));
         // 8 A all the time: never above temperature_off, in the model
         WindingTemperature<limited, dt> hot;
         hot.probe_period = 0;

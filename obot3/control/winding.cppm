@@ -55,9 +55,13 @@ struct WindingParam {
     float velocity_error_max = .7f;         // rad/s from the desired velocity: a probe ends at once
     float temperature_coefficient = .00393f;    // 1/K at 25 deg C, copper
     float probe_error = 3;                  // deg C, of one probe
-    float current_limit = 0;                // A, peak of a phase, as long as the winding is not warm. 0: none
-    float temperature_warm = 70, temperature_off = 90;      // deg C: the limit goes down from the one to 0 at the other
-    float model_error = .3f;                // of the heat that the model has wrong
+    float current_limit = 0;                // A, peak of a phase, as long as nothing is warm. 0: none
+    float temperature_warm = 70, temperature_hot = 90;      // deg C of the winding: the limit goes down from the one to the other
+    float board_warm = 85, board_hot = 105;                 // and the same for the board
+    // A that are always left. A motor that holds something has to go on with it: with a limit
+    // of 0 a wheel began to turn under a velocity controller that should have held it
+    float current_hold = 3;
+    float model_error = .15f;               // of the heat that the model has wrong
 };
 
 struct WindingInput {
@@ -155,12 +159,18 @@ class WindingTemperature {
     volatile float resistance = 0;                      // ohm, from the last probe
     volatile uint32_t probes = 0;                       // good ones
     volatile int result = NONE;                         // of the last one
-    // A. With the temperature as high as it may well be: the estimate and its deviation
-    float current_limit() const {
+    // A. With the winding as warm as it may well be: the estimate and its deviation
+    float current_limit(float board_temperature = 0) const {
         if constexpr (param.resistance_25 == 0) return param.current_limit;
-        const float left = (param.temperature_off - temperature - deviation_) / (param.temperature_off - param.temperature_warm);
-        return left >= 1 ? param.current_limit : left > 0 ? param.current_limit * left
-                                                          : 0;         // a nan is 0 too
+        // 1 while it is not warm, 0 from hot on, and for a temperature that is none
+        constexpr auto left = [](float temperature, float warm, float hot) {
+            const float x = (hot - temperature) / (hot - warm);
+            return x >= 1 ? 1.f : x > 0 ? x
+                                        : 0.f;
+        };
+        const float winding = left(temperature + deviation_, param.temperature_warm, param.temperature_hot);
+        const float board = left(board_temperature, param.board_warm, param.board_hot);
+        return param.current_hold + (param.current_limit - param.current_hold) * (winding < board ? winding : board);
     }
     float deviation() const { return std::sqrt(variance_); }    // deg C, how far off the estimate may be
 

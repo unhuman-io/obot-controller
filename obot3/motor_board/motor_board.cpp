@@ -84,7 +84,7 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         auto foc = Controllers::update(s);
         if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
         // whatever it comes from: a controller, the host's torque or its current
-        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, winding.current_limit());
+        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, winding.current_limit(board_temperature));
 
         obot::MotorStatusRegular out = status.read();
         out.flags.error = supervisor.error();
@@ -447,7 +447,7 @@ constexpr TextVariable text_variables[] = {
     // the motor's temperature, from its resistance
     READ("Tmotor", winding.temperature),
     READ("Tmotor_deviation", winding.deviation()),      // how far off that may be
-    READ("current_limit", winding.current_limit()),     // A, at that temperature
+    READ("current_limit", winding.current_limit(board_temperature)),     // A, at that temperature
     READ("resistance", winding.resistance),             // ohm, of the last probe
     TUNE("resistance_25", winding.resistance_25),
     TUNE("probe_period", winding.probe_period),         // s, 0: on request only

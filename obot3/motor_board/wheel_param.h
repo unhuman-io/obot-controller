@@ -37,9 +37,11 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         .resistance_25 = .15f,
         .num_poles = 15,
         .deadband = {.current = {.25f, .5f, .75f, 1, 1.5f, 2}, .loss = {.00068f, .00170f, .00284f, .00379f, .00523f, .00602f}},
-        .heat_capacity = 150,           // at the least: 350 J warmed it by less than 2.5 deg C
+        // With 10 A of d current on r1 for 5 minutes, 24 W, the resistance said 760 and 980 J/K.
+        // The boards went to 64 and 76 deg C, with a time constant of 95 s
+        .heat_capacity = 800,
         .thermal_resistance = 3,        // a guess
-        // 5.3 Nm and 15 W: from 35 to 80 deg C it takes 7 minutes of it or more
+        // 5.3 Nm and 15 W
         .current_limit = 8,
     };
     c.supervisor = {

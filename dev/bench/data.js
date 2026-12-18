@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797632223778,
+  "lastUpdate": 1797633927949,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -187319,6 +187319,138 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkbandwidth",
             "value": 960.947388,
+            "unit": "Hz",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "leemagnusson@gmail.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "25e9043283f32960a174e0423eb30f4ed44fda68",
+          "message": "obot3: the wheels' motor board firmware (#433)\n\n* obot3: USB device and a calibration store, with a test board firmware\n\n- usb/usb_device.cppm: the same device as the obot_g474 firmware to a host\n  (usb_rt, motor_util, dfu-util). Nothing in it waits. Tested on the PC with a\n  port that plays the host.\n- calibration/calibration.cppm: what belongs to one board (electrical and\n  position zero, current bias and gain, phase order) in two flash pages at\n  0x08078000 that no load of firmware touches. Tested on the PC with the power\n  failing at every step.\n- usb_board: both on an obot_g474 motor board with its motor off.\n- CI: the PC tests, and usb_board on the MR0 board: text api, control requests,\n  halts, replies nobody reads, and the calibration through loads of this and of\n  other firmware. The board gets its own firmware back.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 usb_board test: every failure with what came back, and not skipped by others\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 usb_board: a slow request tells the host to wait; its test reads what came back\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3: motor board firmware, with the robot's two wheels as configurations\n\n- motor_board: the obot_g474 motor board with a motor, on USB: currents with a\n  tracked zero, bus voltage, gate driver set up whenever the supply comes,\n  calibration from the board's flash.\n- encoder/ichaus.cppm: iC-PZ and iC-MU, position frames and settings.\n- control/supervisor.cppm: the start (current zero, alignment unless the\n  electrical zero is stored), latched faults, and a brake when the host stops\n  sending. Tested on the PC.\n- Configurations wheel_left (wl, iC-MU), wheel_right (wr, iC-PZ) and motor_enc,\n  the motor of the test rack.\n- CI: wheel_right's encoder on the MR1 board, motor_enc with its motor.\n- usb/usb_text.h: the text api over USB, shared with usb_board.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 calibration: the data is the project's own struct, in 32K that it reserves\n\nWhat is known when the firmware is built stays in the firmware, so the\ncalibration is small and different in every project. A record carries the\nproject's id, and that of another project is not read. Only a project that\ncalls add_calibration() gives up the last 32K of the flash.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 motor board: a small calibration of its own, the rest compiled in\n\nThe electrical and position zero and the current sensors' bias. Gain trim,\nphase order and encoder direction are the configuration's.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 motor board: the encoder frame between two fast loops, gate driver settings more than once\n\ndrv8323::config_async is a task that runs once: the second try, on a board\nwhose driver can not be read, hung the background. The encoder is tested on\nthe motor_9 board, which has an iC-PZ: the MR1 board has none connected.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 motor board: the current sensors' zero is judged once it has been found\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* motorlib: develop, with the USB device port merged (unhuman-io/motorlib#440)\n\nThe same content as before, as one commit.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\n\n* obot3 USB: what the review found\n\n- usb_board's status task waits a whole period after a stall of the\n  background, it sent two statuses 2 us apart\n- a text reply does not end the host's halt of its endpoint, and a reset of\n  the bus can not come between the check and the start of the reply\n- a refused control request is stalled both ways\n- api_name=abc has no answer, and test_board.sh tries its way back twice\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* obot3 motor board: the review's findings\n\n- The current zero is not learned while the gate driver is off, where its\n  amplifiers read 82 A: an e-stop left a fault that only a reset cleared. It\n  is measured again when the bus voltage is back.\n- An encoder frame without the opcode in front is a bad one. The iC-MU had no\n  way to report that it is gone. The data line has a pull-up.\n- The encoder gets up to 10 tries for its settings after a power on.\n- motor_9 has no gate driver: its enable pin is the encoder's chip select.\n- The stored current bias is compared as a whole, not while it is written, and\n  the motor is held off while the flash is written.\n- A named type for the text packet, and whole turns at a quadrature rollover.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: leemagnusson <4740150+leemagnusson@users.noreply.github.com>\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T14:27:31-08:00",
+          "tree_id": "e8496cee09e76f4c6ba11bb240072eb1499c958a",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/25e9043283f32960a174e0423eb30f4ed44fda68"
+        },
+        "date": 1797633926898,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles",
+            "value": 792,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles",
+            "value": 2326,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles",
+            "value": 2346.35,
+            "unit": "cycles",
+            "extra": "2350 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period",
+            "value": 3399.7,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles",
+            "value": 797.186,
+            "unit": "cycles",
+            "extra": "799 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period",
+            "value": 16999.7,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size",
+            "value": 231812,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size",
+            "value": 6916,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size",
+            "value": 232116,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size",
+            "value": 8704,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size",
+            "value": 88440,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used",
+            "value": 2979,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used",
+            "value": 8652,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime",
+            "value": 35169232,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 998.705811,
             "unit": "Hz",
             "extra": "0 times"
           }

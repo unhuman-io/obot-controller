@@ -116,6 +116,7 @@ void fast_loop_isr() {
     static uint32_t t_last;
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
+    fast_loop.output.period_begin();
     MySystem::fast_loop.update();
     recorder.step();
     adc_injected_end_of_sequence_clear<5>();
@@ -468,6 +469,7 @@ constexpr TextVariable text_variables[] = {
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
     READ_INT("drv_fault", gate_driver_fault()),
+    READ_INT("drv_status", gate_driver_status),          // of its first fault: status 2 << 16 | status 1
     READ_INT("invalid_command_count", main_loop.controller.invalid_command_count),
 
     // timing, cpu cycles
@@ -691,6 +693,8 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             gate_driver_ready = false;
             drv8323::disable<GateDriverIO>();
         }
+        // what it says about its first fault, before it is cleared. 0: it can not be read, or has none
+        if (gate_driver_ready && gate_driver_fault() && gate_driver_status == 0) gate_driver_status = drv8323::status<GateDriverIO>();
         if (gate_driver_ready && supervisor.driver_clear_request) {
             supervisor.driver_clear_request = false;
             drv8323::clear_faults<board_config.gate_driver, GateDriverIO>();

@@ -306,6 +306,7 @@ struct GateDriverIO {
     }
 };
 inline constinit volatile uint32_t gate_driver_errors = ~0u;    // a bit for every register that did not take its value, 0: configured
+inline constinit volatile uint32_t gate_driver_status = 0;
 inline constinit volatile bool gate_driver_ready = false;       // and the outputs may be on
 inline bool gate_driver_fault() { return !gpio_read(gpio_port<'C'>(), 14); }
 
@@ -441,7 +442,8 @@ struct BoardPWM {
         if (recorder.running()) board_signals_update(foc, measured);
         const FOCMode wanted = gate_driver_ready ? foc.mode : FOCMode::OPEN;
         if (wanted != mode) set_mode(wanted);
-        const float v_to_pwm = period / (measured.vbus > 7 ? measured.vbus : 7);
+        // none in the period in which the outputs begin
+        const float v_to_pwm = start != 0 ? 0 : period / (measured.vbus > 7 ? measured.vbus : 7);
         hrtim_compare1(phase_a, fsat2(foc.v_a * v_to_pwm + period / 2, pwm_min, pwm_max));
         hrtim_compare1(phase_b, fsat2(foc.v_b * v_to_pwm + period / 2, pwm_min, pwm_max));
         hrtim_compare1(phase_c, fsat2(foc.v_c * v_to_pwm + period / 2, pwm_min, pwm_max));
@@ -467,11 +469,24 @@ struct BoardPWM {
                     hrtim_output1_events(timer, HRTIMEvent::CMP1, HRTIMEvent::NONE);
                 }
                 hrtim_update_enable();
-                hrtim_output_enable(high_sides | low_sides);
+                // Not now, some 12 us into the period, where a phase could begin with any
+                // piece of a pulse: the next period begins in the middle of the low sides' time
+                start = high_sides | low_sides;
                 break;
         }
+        if (new_mode == FOCMode::OPEN || new_mode == FOCMode::BRAKE) start = 0;
         mode = new_mode;
     }
+    // First in the fast loop, 2 us after the middle of the low sides' time. The
+    // compare values are still those of the last pass: without a voltage the same on
+    // all phases, which are low together for the first 3 us and then switch together.
+    void period_begin() {
+        if (start != 0) {
+            hrtim_output_enable(start);
+            start = 0;
+        }
+    }
+    uint32_t start = 0;                             // outputs that wait for the next period
 
     volatile FOCMode mode = FOCMode::OPEN;
 };

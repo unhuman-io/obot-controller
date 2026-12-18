@@ -76,11 +76,11 @@ def show_driver(b):
                  "GPIOC IDR": 0x48000810, "SPI1 CR1": 0x40013000, "SPI1 CR2": 0x40013004, "SPI1 SR": 0x40013008}
     print("    " + ", ".join(f"{name} {int.from_bytes(recorder.read(address, 1), 'little'):#x}" for name, address in registers.items()))
     for _ in range(3):
-        b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "vbus", "drv_fault", "error", "fault_time")
+        b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "vbus", "drv_fault", "drv_status", "error", "fault_time")
         time.sleep(0.3)
 
 
-def test_starts(b, path, starts=6):
+def test_starts(b, path, starts=12):
     """One start after the other: the gate driver has to come up every time."""
     good = 0
     for n in range(starts):

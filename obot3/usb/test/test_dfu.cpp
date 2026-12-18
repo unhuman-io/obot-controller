@@ -1,10 +1,5 @@
 // The DFU device against a host that does what dfu-util does (dfuse.c), request by request
 #include <algorithm>
-#include <algorithm>
-#include <algorithm>
-#include <algorithm>
-#include <algorithm>
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -47,14 +42,14 @@ struct Port {
     static uint32_t rx_length(int) { return in.size(); }
     static void rx_read(int, uint8_t* data, uint32_t length) { std::memcpy(data, in.data(), length); }
     static void rx_accept(int) { rx = State::VALID; }
-    static void rx_stall(int) { rx_stalls++; }
-    static inline int rx_stalls = 0;
+    static void rx_stall(int) { rx = State::STALL; }
     static void tx_stall(int) { tx = State::STALL; }
 };
 
 struct Flash {
     static constexpr uint32_t word_size = 8, page = 2048, size = 512 * 1024;
     static inline uint8_t memory[size], system[28 * 1024];
+    static inline bool programmed[size / 8];        // since its erase: takes nothing more, whatever it reads as
     static inline int erases, programs;
     static inline uint32_t fail_erase, fail_program, fail_bit;
     static uint32_t base() { return 0x08000000; }
@@ -68,13 +63,15 @@ struct Flash {
         CHECK(a % page == 0 && a >= application_address() && a < end());
         if (a == fail_erase) return 1;
         std::memset(memory + (a - base()), 0xFF, page);
+        std::fill_n(programmed + (a - base()) / 8, page / 8, false);
         erases++;
         return 0;
     }
     static uint32_t program(uint32_t a, const uint8_t* bytes) {
         CHECK(a % 8 == 0 && a >= application_address() && a + 8 <= end());
         if (a == fail_program) return 1;
-        for (int i = 0; i < 8; i++) CHECK(memory[a - base() + i] == 0xFF);
+        if (programmed[(a - base()) / 8]) return 1;
+        programmed[(a - base()) / 8] = true;
         std::memcpy(memory + (a - base()), bytes, 8);
         if (a == fail_bit) memory[a - base()] ^= 1;
         programs++;
@@ -125,7 +122,7 @@ static bool write(uint8_t type, uint8_t request, uint16_t value, const Bytes& da
     setup(type, request, value, type & 1 ? dfu_interface : 0, data.size());
     device.work();
     for (std::size_t at = 0; at < data.size(); at += 64) {
-        if (Port::tx == State::STALL) return false;
+        if (Port::rx == State::STALL) return false;         // this is what a packet to the device meets
         out_packet(Bytes(data.begin() + at, data.begin() + std::min(at + 64, data.size())));
     }
     if (Port::tx == State::STALL) return false;
@@ -198,6 +195,7 @@ static std::string text(int index) {
 
 int main() {
     for (uint32_t i = 0; i < Flash::size; i++) Flash::memory[i] = i * 7 + 3;
+    std::fill_n(Flash::programmed, Flash::size / 8, true);
     for (uint32_t i = 0; i < sizeof(Flash::system); i++) Flash::system[i] = i * 5;
     Bytes b;
 
@@ -228,6 +226,31 @@ int main() {
     CHECK(command(0x41, 0x08004000));
     const int erases = Flash::erases;
     CHECK(command(0x41, 0x08004000) && command(0x41, 0x08004123) && Flash::erases == erases);
+
+    // an image with a page and more of 0xFF in it: the next one can still be loaded there
+    {
+        Bytes gap(3 * 2048 + 100, 0xFF), full(gap.size(), 0x5A);
+        for (int i = 0; i < 100; i++) gap[i] = gap[gap.size() - 1 - i] = i;
+        for (const Bytes& image : {gap, full, gap, gap}) {
+            CHECK(download(0x08010000, image));
+            CHECK(std::memcmp(Flash::memory + 0x10000, image.data(), image.size()) == 0);
+        }
+        // and 0xFF does not go over something else unseen
+        CHECK(command(0x41, 0x08010000) && command(0x21, 0x08010000) && chunk(Bytes(64, 0x5A)));
+        CHECK(command(0x21, 0x08010000) && !chunk(Bytes(64, 0xFF)));
+        CHECK(get_status().status == 7 && write(0x21, 4, 0, {}));
+    }
+    // endpoint 0 is an endpoint too
+    CHECK(read(0x82, 0, 0, 2, b) && b == Bytes({0, 0}) && write(2, 1, 0, {}) && !write(2, 3, 0, {}));
+    // more data than the request said, or less
+    for (const int size : {11, 9}) {
+        setup(0x21, 1, 2, dfu_interface, 10);
+        out_packet(Bytes(size));
+        CHECK(Port::tx == State::STALL && Port::rx == State::STALL);
+        CHECK(get_status().state == 2);
+    }
+    // a host that configures it anew starts over
+    CHECK(!dnload(1, {1}) && get_status().state == 10 && write(0, 9, 1, {}) && get_status().state == 2);
 
     // the bootloader itself, and what is no flash
     const auto error = [](int status) {

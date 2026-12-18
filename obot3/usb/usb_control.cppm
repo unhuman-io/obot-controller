@@ -73,11 +73,13 @@ class USBControl {
                 if (!handler_.request(request_) || write_with_data != (stage_ == Stage::DATA_OUT)) refuse();
             }
         } else if (stage_ == Stage::DATA_OUT) {
-            const uint32_t part = length < left_ ? length : left_;
+            const bool too_long = count > left_;                // more than it said
+            const uint32_t part = too_long ? 0 : length;
             std::memcpy(store_, packet, part);
             store_ += part;
             left_ -= part;
-            if (left_ == 0) handler_.received(request_) ? static_cast<void>(done()) : refuse();
+            if (too_long) refuse();
+            else if (left_ == 0) handler_.received(request_) ? static_cast<void>(done()) : refuse();
             else if (length < Port::packet_size) refuse();      // less than it said
         } else if (stage_ == Stage::STATUS_OUT) {
             // the empty packet with which the host ends a read

@@ -157,7 +157,8 @@ jobs:
         obot3/usb/test/run.sh g++-14
 
   test-builds:
-    timeout-minutes: 10
+    # 8 minutes with the obot3 tests, and the download of motor_util has taken 4
+    timeout-minutes: 20
     needs: [build, build-obot3]
     strategy:
       max-parallel: 1 # Ensures GCC and LLVM tests do not collide on the same physical hardware

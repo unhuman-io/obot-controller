@@ -238,7 +238,7 @@ SupervisorInput supervisor_input() {
         .driver_fault = gate_driver_ready && gate_driver_fault(),
         .encoder_fault = fast_loop.sensors.encoder.fault(),
         .overcurrent = overcurrent && supervisor.current_zero_known,    // the zero comes from that of an amplifier that was off
-        .init_failure = !encoder_ok || bias_fault,
+        .init_failure = !encoder_ok || bias_fault || gate_driver_failed,
         .zero_known = zero_known,
         .bus_voltage = fast_loop.sensors.vbus,
     };
@@ -351,6 +351,9 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
+//   drv_regs                            of the last start of the gate driver: its control registers,
+//                                       the setting and what was read back, and what the current
+//                                       amplifiers said without a current
 //   probe                               measures the motor's resistance, when it is controlled
 //   resistance_at=<deg C>               the motor is at this temperature, and was in the last probe:
 //                                       its resistance from now on, and into cal_resistance
@@ -468,7 +471,7 @@ constexpr TextVariable text_variables[] = {
     READ_INT("record_count", recorder.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
-    READ_INT("drv_retries", gate_driver_retries),
+    READ_INT("drv_failed", gate_driver_failed),         // it did not take its settings: see drv_regs
     READ_INT("drv_fault", gate_driver_fault()),
     READ_INT("drv_status", gate_driver_status),          // of its first fault: status 2 << 16 | status 1
     READ_INT("invalid_command_count", main_loop.controller.invalid_command_count),
@@ -589,6 +592,21 @@ void text_request(const char* request, TextOut& out) {
     } else if (is("cal_take")) {
         calibration_take();
         out.put("ok");
+    } else if (is("drv_regs")) {
+        for (uint32_t n = 0; n < std::size(gate_driver_settings); n++) {
+            out.put_number(static_cast<int64_t>(drv8323::driver_control_addr + n));
+            for (const uint16_t value : {gate_driver_settings[n], gate_driver_registers[n]}) {
+                const uint8_t bytes[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
+                out.put(" 0x");
+                out.put_hex(bytes, 2);
+            }
+            out.put('\n');
+        }
+        for (const float amplifier : gate_driver_amplifiers) {
+            out.put_number(amplifier);
+            out.put(' ');
+        }
+        out.put('A');
     } else if (is("probe")) {
         winding.probe_request = true;
         out.put("ok");
@@ -670,24 +688,24 @@ GlobalTask<void, 2, 160> system_task(CycleScheduler& sched) {
 // The settings into the gate driver and back: a bit for every register that
 // doesn't have its value. 0.4 ms. drv8323::config_async is for a start that comes once.
 uint32_t gate_driver_configure() {
-    static constexpr uint16_t regs[] = {drv8323::get_reg(board_config.gate_driver, 0), drv8323::get_reg(board_config.gate_driver, 1),
-                                        drv8323::get_reg(board_config.gate_driver, 2), drv8323::get_reg(board_config.gate_driver, 3),
-                                        drv8323::get_reg(board_config.gate_driver, 4)};
     uint32_t errors = 0;
-    for (uint32_t n = 0; n < std::size(regs); n++) {
+    for (uint32_t n = 0; n < std::size(gate_driver_settings); n++) {
         const uint8_t address = drv8323::driver_control_addr + n;
-        drv8323::write<GateDriverIO>(address, regs[n]);
-        if (drv8323::read<GateDriverIO>(address) != regs[n]) errors |= 1u << n;
+        drv8323::write<GateDriverIO>(address, gate_driver_settings[n]);
+        gate_driver_registers[n] = drv8323::read<GateDriverIO>(address);
+        if (gate_driver_registers[n] != gate_driver_settings[n]) errors |= 1u << n;
     }
     return errors;
 }
 
 // With the motor off, so without a current
 bool amplifiers_at_zero() {
+    bool at_zero = true;
     for (int i = 0; i < 3; i++) {
-        if (fabsf2(fast_loop.sensors.zero_reading(i)) > board_config.bias_max + 2) return false;        // one reading: with its noise
+        gate_driver_amplifiers[i] = fast_loop.sensors.zero_reading(i);
+        if (fabsf2(gate_driver_amplifiers[i]) > board_config.bias_max + 2) at_zero = false;     // one reading: with its noise
     }
-    return true;
+    return at_zero;
 }
 
 // The gate driver gets its settings when the bus voltage is there, at the
@@ -708,30 +726,22 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             supervisor.driver_clear_request = false;
             drv8323::clear_faults<board_config.gate_driver, GateDriverIO>();
         }
-        if (!gate_driver_ready && good >= 10) {
+        if (!gate_driver_ready && !gate_driver_failed && good >= 10) {
             supervisor.driver_clear_request = false;
             GateDriverIO::enable(true);
             co_await sched.async_delay_us(10'000);      // its wake up
-            uint32_t errors = 0;
-            // On a board where the settings can not be read back the amplifiers tell
-            // whether they were taken: with a wrong one they were at 3.0 V once, their zero
-            // in the mode for one direction. Off and on again resets the driver
-            for (int n = 0;; n++) {
-                errors = gate_driver_configure();
-                co_await sched.async_delay_us(2'000);
-                if (n == 5 || (amplifiers_at_zero() && (errors == 0 || !board_config.gate_driver_answers))) break;
-                gate_driver_retries = gate_driver_retries + 1;
-                GateDriverIO::enable(false);
-                co_await sched.async_delay_us(2'000);
-                GateDriverIO::enable(true);
-                co_await sched.async_delay_us(10'000);
-            }
-            gate_driver_errors = errors;
-            if (errors == 0 || !board_config.gate_driver_answers) {
+            // One try. When the settings were not taken something is wrong, which is to be
+            // found and not to be covered by another try: an init failure, with the gate
+            // driver off until the board is reset. On a board where they can not be read
+            // back the amplifiers tell: with a wrong setting they were at 3.0 V once,
+            // their zero in the mode for one direction
+            gate_driver_errors = gate_driver_configure();
+            co_await sched.async_delay_us(2'000);
+            if (amplifiers_at_zero() && (gate_driver_errors == 0 || !board_config.gate_driver_answers)) {
                 gate_driver_ready = true;
             } else {
                 drv8323::disable<GateDriverIO>();
-                co_await sched.async_delay_us(1'000'000);
+                gate_driver_failed = true;
             }
         }
     }

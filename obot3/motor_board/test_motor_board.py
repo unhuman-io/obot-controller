@@ -75,6 +75,7 @@ def show_driver(b):
     registers = {"GPIOA MODER": 0x48000000, "GPIOA ODR": 0x48000014, "GPIOA IDR": 0x48000010, "GPIOC MODER": 0x48000800, "GPIOC ODR": 0x48000814,
                  "GPIOC IDR": 0x48000810, "SPI1 CR1": 0x40013000, "SPI1 CR2": 0x40013004, "SPI1 SR": 0x40013008}
     print("    " + ", ".join(f"{name} {int.from_bytes(recorder.read(address, 1), 'little'):#x}" for name, address in registers.items()))
+    print("    drv_failed " + b.text("drv_failed") + ", settings, what was read back: " + b.text("drv_regs").replace("\n", ", "))
     for _ in range(3):
         b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "vbus", "drv_fault", "drv_status", "error", "fault_time")
         time.sleep(0.3)
@@ -82,7 +83,7 @@ def show_driver(b):
 
 def test_starts(b, path, starts=12):
     """One start after the other: the gate driver has to come up every time."""
-    good = retries = 0
+    good = 0
     for n in range(starts):
         try:
             b.text("reset")
@@ -92,11 +93,10 @@ def test_starts(b, path, starts=12):
         b = Board(path)
         if b.wait_for_run(6) is not None and b.integer("error") == 0:
             good += 1
-            retries += b.integer("drv_retries")
         else:
             print(f"    start {n}: phase {b.text('phase')}, error {b.integer('error'):#x}")
             show_driver(b)
-    check("starts after a reset", good == starts, f"{good} of {starts}, the gate driver started again {retries} times")
+    check("starts after a reset", good == starts, f"{good} of {starts}")
 
 
 def check_timing(b):
@@ -114,6 +114,7 @@ def test_motor(b):
         return
     check("no error", b.integer("error") == 0, hex(b.integer("error")))
     check("gate driver", b.integer("drv_ready") == 1 and b.integer("drv_fault") == 0)
+    check("the gate driver took its settings", b.integer("drv_failed") == 0, b.text("drv_regs").replace("\n", ", "))
     check("one alignment", b.integer("alignments") == 1, b.text("alignments"))
     check("no temperature for a motor without a resistance", b.integer("probes") == 0 and b.text("resistance_at=20").startswith("no probe"))
     for phase in "abc":

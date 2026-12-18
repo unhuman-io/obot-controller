@@ -309,7 +309,12 @@ struct GateDriverIO {
 };
 inline constinit volatile uint32_t gate_driver_errors = ~0u;    // a bit for every register that did not take its value, 0: configured
 inline constinit volatile uint32_t gate_driver_status = 0;
-inline constinit volatile uint32_t gate_driver_retries = 0;     // starts of the gate driver that did not take
+inline constinit volatile bool gate_driver_failed = false;       // it did not take its settings: off until the board is reset
+inline constexpr uint16_t gate_driver_settings[] = {drv8323::get_reg(board_config.gate_driver, 0), drv8323::get_reg(board_config.gate_driver, 1),
+                                                    drv8323::get_reg(board_config.gate_driver, 2), drv8323::get_reg(board_config.gate_driver, 3),
+                                                    drv8323::get_reg(board_config.gate_driver, 4)};
+inline constinit uint16_t gate_driver_registers[5] = {};        // what was read back of its control registers
+inline constinit float gate_driver_amplifiers[3] = {};          // A, what they said without a current right after that
 inline constinit volatile bool gate_driver_ready = false;       // and the outputs may be on
 inline bool gate_driver_fault() { return !gpio_read(gpio_port<'C'>(), 14); }
 

@@ -37,11 +37,13 @@ struct IcHausEncoder {
         if constexpr (port == 'D') {
             alternate(init.c[10], "spi3 clk");
             alternate(init.c[11], "spi3 hido");
+            init.c[11].pullupd = GPIOPullUpD::PULL_UP;     // an open wire reads as ones, and not as what is next to it
             alternate(init.c[12], "spi3 hodi");
             chip_select(init.d[pin]);
         } else {                                            // the motor_9 board
             alternate(init.b[3], "spi3 clk");
             alternate(init.b[4], "spi3 hido");
+            init.b[4].pullupd = GPIOPullUpD::PULL_UP;
             alternate(init.b[5], "spi3 hodi");
             chip_select(init.c[pin]);
         }
@@ -63,7 +65,12 @@ struct IcHausEncoder {
         }
     };
     static bool init() {
-        const bool ok = IcHausRegisters<type, IO>::init(disk);
+        // After a power on it needs some ms before it takes a setting
+        bool ok = false;
+        for (int i = 0; i < 10 && !ok; i++) {
+            if (i > 0) IO::delay_ms(10);
+            ok = IcHausRegisters<type, IO>::init(disk);
+        }
         IO::delay_ms(2);
         return ok;
     }
@@ -107,7 +114,7 @@ struct IcHausEncoder {
 // A quadrature encoder on TIM2 (PA0, PA1). It counts from where it is at the start.
 template <int32_t counts>
 struct QuadratureEncoder {
-    static constexpr int32_t cpr = counts, rollover = 1 << 23;
+    static constexpr int32_t cpr = counts, rollover = (1 << 23) / counts * counts;      // whole turns: the electrical angle goes on over it
     static constexpr bool absolute = false;
     static consteval void pins(GPIOInit& init) {
         for (auto* pin : {&init.a[0], &init.a[1]}) {
@@ -116,6 +123,9 @@ struct QuadratureEncoder {
             pin->pullupd = GPIOPullUpD::PULL_DOWN;
             pin->function = "tim2 quadrature encoder";
         }
+        init.d[2].mode = GPIOMode::OUTPUT;      // the chip select of an encoder on spi3, not used: parked high
+        init.d[2].bsrr = GPIOSet::SET;
+        init.d[2].function = "spi3 cs";
     }
     static bool init() {
         TIM2->SMCR = 3;

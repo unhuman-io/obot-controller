@@ -4,8 +4,6 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
-#include <initializer_list>
-#include <initializer_list>
 
 export module usb.dfu;
 export import usb.control;
@@ -139,8 +137,9 @@ class DFUDevice {
     }
 
     bool request(const USBRequest& r) {
-        constexpr uint8_t in = 0x80, to_interface = 1, of_class = 0x20;
+        constexpr uint8_t in = 0x80, to_interface = 1, to_endpoint = 2, of_class = 0x20;
         enum { GET_STATUS,
+               CLEAR_FEATURE,
                SET_ADDRESS       = 5,
                GET_DESCRIPTOR    = 6,
                GET_CONFIGURATION = 8,
@@ -167,7 +166,15 @@ class DFUDevice {
                 }
                 if (r.request != SET_CONFIGURATION || r.value > 1) return false;
                 configuration_ = r.value;
+                if (state_ != DFUState::MANIFEST) {
+                    state_ = DFUState::IDLE;
+                    status_ = DFUStatus::OK;
+                }
                 return control_.done();
+            case in | to_endpoint:                  // there is endpoint 0 only, which is never halted
+                return r.request == GET_STATUS && (r.index & 0x7F) == 0 && reply_bytes({0, 0});
+            case to_endpoint:
+                return r.request == CLEAR_FEATURE && r.value == 0 && (r.index & 0x7F) == 0 && control_.done();
             case in | to_interface:
                 if (!configured() || r.index != dfu_interface) return false;
                 if (r.request == GET_INTERFACE) return reply_bytes({0});
@@ -297,7 +304,11 @@ class DFUDevice {
         for (uint32_t k = length; k < bytes; k++) data[k] = 0xFF;
         Flash::kick();
         for (uint32_t k = 0; k < bytes; k += Flash::word_size) {
-            if (Flash::program(address + k, data + k) != 0) return DFUStatus::ERR_WRITE;
+            // Nothing to write is not written: the word would read as erased and yet take no
+            // other data, for its ECC bits. If it is not erased the comparison below tells.
+            bool empty = true;
+            for (uint32_t i = 0; i < Flash::word_size; i++) empty &= data[k + i] == 0xFF;
+            if (!empty && Flash::program(address + k, data + k) != 0) return DFUStatus::ERR_WRITE;
         }
         return std::memcmp(Flash::at(address), data, length) == 0 ? DFUStatus::OK : DFUStatus::ERR_VERIFY;
     }

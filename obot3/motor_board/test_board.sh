@@ -70,8 +70,10 @@ seconds() { echo "$(date +%s%N) $1" | awk '{printf "%.1f s", ($1 - $2) / 1e9}'; 
 size=$(stat -c %s "$image")
 
 echo "--- $name with its bootloader, through ST's"
-listed "0483:df11" > /dev/null || dfu-util -e -p "$path" > /dev/null 2>&1
-wait_for 10 "0483:df11" || fail "the board does not go to ST's bootloader"
+# the obot_g474 firmware detaches to ST's bootloader, and an obot3 one to its own, from where it is one step more
+listed "Internal Flash" > /dev/null || dfu-util -e -p "$path" > /dev/null 2>&1
+wait_for 10 "Internal Flash"
+to_rom || fail "the board does not go to ST's bootloader"
 start=$(date +%s%N)
 dfu -s 0x08000000 -D "$full" || fail "load"
 echo "$(stat -c %s "$full") bytes loaded in $(seconds "$start")"

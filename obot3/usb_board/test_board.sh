@@ -19,7 +19,8 @@ tmp=$(mktemp -d)
 status=1
 finish() {
     echo "--- back to $(basename "$other")"
-    "$other" -p "$path" > "$tmp/other" 2>&1 || { cat "$tmp/other"; status=1; }
+    # the board may be in a reset of its own just now: 10 s without a host take it to the bootloader
+    "$other" -p "$path" > "$tmp/other" 2>&1 || { sleep 3; "$other" -p "$path" > "$tmp/other" 2>&1; } || { cat "$tmp/other"; status=1; }
     sleep 6
     rm -rf "$tmp"
     exit $status

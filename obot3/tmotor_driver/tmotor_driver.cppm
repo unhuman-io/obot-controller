@@ -416,7 +416,7 @@ inline bool (*tmotor_bus_yield)() = nullptr;
 struct TMotorDRV8323IO {
     static inline bool mine;
     static void wait_ns_400() {
-        for (int i = 0; i < 100; i++) __asm__ volatile("");     // more than 68 cpu cycles
+        for (int i = 0; i < 100; i++) __asm__ volatile("nop");      // more than 68 cpu cycles. An empty asm is none for llvm
     }
     static void transfer_start(uint16_t word) {
         mine = TMotorBus::try_lock();
@@ -536,7 +536,7 @@ struct TMotorFastLoopSensors {
 
     int32_t read_encoder() {
         gpio_clear(gpio_port<'D'>(), 2);                // cs low, 80 ns before the clock
-        for (int i = 0; i < 4; i++) __asm__ volatile("");
+        for (int i = 0; i < 16; i++) __asm__ volatile("nop");
         const uint16_t angle = spi_transfer<3>(0);
         gpio_set(gpio_port<'D'>(), 2);
         const int32_t difference = static_cast<int16_t>(angle - last_angle);

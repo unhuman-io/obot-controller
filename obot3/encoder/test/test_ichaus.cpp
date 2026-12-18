@@ -106,6 +106,7 @@ int main() {
     {   // iC-MU: a jump is no movement, unless it stays
         IcHausPosition<IcHausType::MU> p;
         const auto update = [&](uint32_t position) {
+            frame[0] = 0xA6;
             frame[1] = position >> 16;
             frame[2] = position >> 8;
             frame[3] = position;
@@ -115,6 +116,15 @@ int main() {
         CHECK(update(0x400100) == 0x100 && update(0x900000) == 0 && update(0x400200) == 0x100 && p.crc_errors == 1);
         CHECK(update(0x900000) == 0 && update(0x900001) == 0 && update(0x900002) == 0 && update(0x900003) == 0x4FFE03);
         CHECK(p.bad_in_a_row == 0);
+        // an encoder that is not there any more: no position, however long
+        const uint32_t last = p.last;
+        for (const int level : {0x00, 0xFF}) {
+            update(last);
+            std::memset(frame, level, sizeof(frame));
+            for (int i = 0; i < 60; i++) CHECK(p.update(frame) == 0);
+            CHECK(p.bad_in_a_row == 60 && p.last == last);
+        }
+        CHECK(update(last + 3) == 3 && p.bad_in_a_row == 0);
     }
     {
         using IO = Model<IcHausType::PZ>;

@@ -64,6 +64,7 @@ struct Port {
     static void rx_accept(int e) { endpoint[e].rx = State::VALID; }
     static void tx_stall(int e) { endpoint[e].tx = State::STALL; }
     static void rx_stall(int e) { endpoint[e].rx = State::STALL; }
+    static bool tx_open(int e) { return endpoint[e].tx == State::NAK; }
     static bool tx_stalled(int e) { return endpoint[e].tx == State::STALL; }
     static bool rx_stalled(int e) { return endpoint[e].rx == State::STALL; }
     static void tx_restart(int e) {
@@ -192,7 +193,7 @@ int main() {
     CHECK(!control_read(0xC0, 0x55, 0, 0, 10, data));
     CHECK(control_read(0x80, 0, 0, 0, 2, data));
     host_setup(0x00, 9, 1, 0, 5);           // data for the device: there is no such request
-    CHECK(Port::tx_stalled(0));
+    CHECK(Port::tx_stalled(0) && Port::rx_stalled(0));
     // a read that the host gives up for the next request
     host_setup(0x80, 6, 0x304, 0, 255);
     CHECK(host_in(0, data) && data.size() == 64);
@@ -263,6 +264,14 @@ int main() {
     CHECK(!control_write(0x21, 0, 1000, 0) && !control_write(0x21, 1, 0, 1) && detached == 0);
     host_setup(0x21, 0, 1000, 1, 0);
     CHECK(detached == 0 && host_in(0, data) && detached == 1);
+
+    // a reply does not end the host's halt of its endpoint
+    CHECK(control_write(2, 3, 0, 0x81) && Port::tx_stalled(1));
+    device.send_text("abc", 3);
+    CHECK(Port::tx_stalled(1) && !device.text_busy());
+    CHECK(control_write(2, 1, 0, 0x81));
+    device.send_text("abc", 3);
+    CHECK(host_read(1, 64) == Bytes({'a', 'b', 'c'}) && !device.text_busy());
 
     // unplugged and in again, with a reply on its way
     device.send_text("abc", 3);

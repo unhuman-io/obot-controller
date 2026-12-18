@@ -1,4 +1,5 @@
 #pragma once
+#include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -67,6 +68,7 @@ struct MotorBoardConfig {
 constexpr uint32_t pwm_frequency_hz = 50'000;
 constexpr uint32_t main_loop_frequency_hz = 10'000;
 
+#include "control/recorder.h"
 #include "encoders.h"
 #include "board_config.h"
 
@@ -317,19 +319,38 @@ struct BoardMeasurement {
     float motor_velocity = 0;               // rad/s
 };
 
-// The first 30 ms of an alignment at the rate of the fast loop, for a motor that
-// does not start
-struct AlignCapture {
-    struct Sample {
-        int16_t i_a, i_b, i_c, v_d;         // 10 mA, 10 mV
-        uint8_t frame[5];                   // of the encoder, as it came
-        uint8_t bad;                        // 1: that was not taken
-    };
-    static constexpr uint32_t size = 1500;
-    Sample sample[size];
-    volatile uint32_t count = size;         // full: it waits for the next alignment
+// What the recorder can have besides every other static variable: the fast
+// loop's values of one pwm period, kept up to date while it runs
+struct BoardSignals {
+    float i_a, i_b, i_c;                    // A, as measured
+    float i_d, i_q;                         // A, behind the current filter
+    float i_d_desired, i_q_desired;         // A, with the test signal
+    float v_d, v_q;                         // V, of the pwm period after the next edge
+    float vbus;                             // V
+    float excitation;                       // the test signal
+    float electrical_position;              // rad at the motor
+    int32_t encoder;                        // counts, wraps
+    uint32_t frame[2];                      // of the encoder, as it came, and in the last byte 1 if it was not taken
 };
-inline AlignCapture align_capture;
+inline BoardSignals signals;
+inline constinit Recorder recorder{};
+inline constinit Excitation excitation{};
+
+// The current controller, with the test signal on top of its command
+struct BoardCurrentController : FOC<board_config.foc, 1.f / pwm_frequency_hz> {
+    FOCStatus update(FOCCommand command, const BoardMeasurement& measured) {
+        float e = 0;
+        if (recorder.running() && command.mode == FOCMode::CURRENT) {
+            switch (excitation.config.axis) {
+                case Excitation::I_D: command.i_d += e = excitation.step(); break;
+                case Excitation::I_Q: command.i_q += e = excitation.step(); break;
+                case Excitation::V_Q: command.v_q += e = excitation.step(); break;
+            }
+        }
+        signals.excitation = e;
+        return FOC::update(command, measured);
+    }
+};
 
 struct BoardFastLoopSensors {
     static constexpr float adc_gain = -3.3f / 4096 / (board_config.shunt * drv8323::csa_gain(board_config.gate_driver));   // A per count from mid scale
@@ -356,9 +377,6 @@ struct BoardFastLoopSensors {
             if (over && was_over) overcurrent = true;
             was_over = over;
         }
-        last_current[0] = m.i_a;
-        last_current[1] = m.i_b;
-        last_current[2] = m.i_c;
 
         wrapped = wrap1(wrapped + difference, rollover);
         m.motor_encoder = wrapped;
@@ -370,19 +388,9 @@ struct BoardFastLoopSensors {
     void feedback(const FOCStatus& foc) {
         const bool align = foc.mode == FOCMode::PHASE_LOCK;
         if (align) electrical_zero = wrapped;
-        auto& c = align_capture;
-        if (align && !was_align) c.count = 0;
+        if (align && !was_align) recorder.trigger();
+        if (recorder.running()) encoder.last_reading(signals.frame);
         was_align = align;
-        if (const uint32_t n = c.count; n < c.size) {
-            auto& s = c.sample[n];
-            const auto scaled = [](float x) { return static_cast<int16_t>(fsat(100 * x, 32000)); };
-            s.i_a = scaled(last_current[0]);
-            s.i_b = scaled(last_current[1]);
-            s.i_c = scaled(last_current[2]);
-            s.v_d = align ? scaled(foc.v_d) : 0;
-            encoder.capture(s.frame, s.bad);
-            c.count = n + 1;
-        }
     }
     // A and from the readings at the crest, where no current flows through the shunts
     float zero_reading(int phase) const {
@@ -392,7 +400,6 @@ struct BoardFastLoopSensors {
     }
 
     BoardEncoder encoder{};
-    float last_current[3] = {};
     bool was_align = false, was_over = false;
     volatile bool overcurrent = false;
     int32_t wrapped = 0;
@@ -401,6 +408,22 @@ struct BoardFastLoopSensors {
     int32_t electrical_zero = 0, position_zero = 0;
     float vbus = 24;                                // filtered, by the main loop
 };
+
+inline void board_signals_update(const FOCStatus& foc, const BoardMeasurement& m) {
+    auto& s = signals;
+    s.i_a = m.i_a;
+    s.i_b = m.i_b;
+    s.i_c = m.i_c;
+    s.i_d = foc.i_d;
+    s.i_q = foc.i_q;
+    s.i_d_desired = foc.i_d_desired;
+    s.i_q_desired = foc.i_q_desired;
+    s.v_d = foc.v_d;
+    s.v_q = foc.v_q;
+    s.vbus = m.vbus;
+    s.electrical_position = m.motor_electrical_position;
+    s.encoder = m.motor_encoder;
+}
 
 struct BoardPWM {
     static constexpr float period = pwm_period;
@@ -413,6 +436,7 @@ struct BoardPWM {
                                           hrtim_output_mask(phase_c, false, true);
 
     void update(const FOCStatus& foc, const BoardMeasurement& measured) {
+        if (recorder.running()) board_signals_update(foc, measured);
         const FOCMode wanted = gate_driver_ready ? foc.mode : FOCMode::OPEN;
         if (wanted != mode) set_mode(wanted);
         const float v_to_pwm = period / (measured.vbus > 7 ? measured.vbus : 7);

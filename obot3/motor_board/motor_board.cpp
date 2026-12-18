@@ -82,7 +82,7 @@ struct BoardConfig : BasicDefaultConfig {
         main_loop_frequency = main_loop_frequency_hz;
     }
     using FastLoopSensorPolicy = BoardFastLoopSensors;
-    using FastLoopControllerType = FOC<board_config.foc, 1.f / pwm_frequency_hz>;
+    using FastLoopControllerType = BoardCurrentController;
     using FastLoopOutputPolicy = BoardPWM;
     using MainLoopSensorPolicy = BoardSensorPolicy;
     using MainLoopControllerPolicy = BoardControllerPolicy;
@@ -100,6 +100,7 @@ void fast_loop_isr() {
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
     MySystem::fast_loop.update();
+    recorder.step();
     adc_injected_end_of_sequence_clear<5>();
     t_period_fastloop = t_start - t_last;
     t_last = t_start;
@@ -324,8 +325,12 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
-//   capture=<n>                         12 samples of the last alignment from number n on, a line
-//                                       each: ia ib ic vd, 10 mA and 10 mV, the encoder's frame, bad
+//   recorder                            where the recorder, the test signal and the signals are: lines
+//                                       of a name, an address and a length in words, then the signals
+//                                       with their addresses and types
+//   record, record=0                    starts the recorder and the test signal, stops them.
+//                                       At a start of the board it waits for the alignment
+//   $<packet>                           the gdb requests of text_api.h: memory
 //   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
@@ -409,7 +414,8 @@ constexpr TextVariable text_variables[] = {
     READ_INT("mode", main_loop.controller.status.read().flags.mode),
     TUNE("host_timeout", supervisor.host_timeout),      // s, 0: none
     TUNE("align_current", supervisor.align_current),    // A
-    READ_INT("capture_count", align_capture.count),
+    READ_INT("record_state", recorder.state),           // 1 waits for an alignment, 2 runs, 3 done
+    READ_INT("record_count", recorder.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
     READ_INT("drv_fault", gate_driver_fault()),
@@ -434,11 +440,83 @@ constexpr TextVariable text_variables[] = {
 #undef CALIBRATION_INT
 #undef CALIBRATION_FLOAT
 
+struct TextMemory {
+    static uint32_t read(uint32_t address, uint8_t* data, uint32_t length) { return memory_read(address, data, length); }
+    static uint32_t write(uint32_t address, const uint8_t* data, uint32_t length) { return memory_write(address, data, length); }
+};
+
+struct Signal {
+    const char* name;
+    const void* address;
+    char type;                  // as python's struct has them
+};
+constexpr Signal signal_list[] = {
+    {"i_a", &signals.i_a, 'f'},
+    {"i_b", &signals.i_b, 'f'},
+    {"i_c", &signals.i_c, 'f'},
+    {"i_d", &signals.i_d, 'f'},
+    {"i_q", &signals.i_q, 'f'},
+    {"i_d_desired", &signals.i_d_desired, 'f'},
+    {"i_q_desired", &signals.i_q_desired, 'f'},
+    {"v_d", &signals.v_d, 'f'},
+    {"v_q", &signals.v_q, 'f'},
+    {"vbus", &signals.vbus, 'f'},
+    {"excitation", &signals.excitation, 'f'},
+    {"electrical_position", &signals.electrical_position, 'f'},
+    {"encoder", &signals.encoder, 'i'},
+    {"frame0", &signals.frame[0], 'I'},
+    {"frame1", &signals.frame[1], 'I'},
+};
+
+uint32_t address_of(const volatile void* p) { return reinterpret_cast<uint32_t>(p); }
+
+void recorder_describe(TextOut& out) {
+    const auto line = [&out](const char* name, const volatile void* address) {
+        out.put(name);
+        out.put(' ');
+        out.put_number(static_cast<int64_t>(address_of(address)));
+        out.put(' ');
+    };
+    const auto block = [&](const char* name, const volatile void* address, uint32_t size) {
+        line(name, address);
+        out.put_number(static_cast<int64_t>(size / 4));
+        out.put('\n');
+    };
+    block("config", &recorder.config, sizeof(recorder.config));
+    block("buffer", recorder.buffer, sizeof(recorder.buffer));
+    block("test_signal", &excitation.config, sizeof(excitation.config));
+    for (const Signal& signal : signal_list) {
+        line(signal.name, signal.address);
+        out.put(signal.type);
+        out.put('\n');
+    }
+}
+
+// The fast loop reads the channels, where a fault would end everything: ram only
+bool recorder_start() {
+    recorder.stop();
+    excitation.start();
+    return recorder.start([](const volatile void* p) {
+        const uint32_t address = address_of(p);
+        return (address & 3) == 0 && address >= 0x20000000 && address < address_of(&_estack);
+    });
+}
+
+// At the start: what the alignment does, for a motor that doesn't start
+void recorder_wait_for_alignment() {
+    recorder.config = {.channels = 6, .decimation = 1, .samples = 1500, .lead = 1, .on_trigger = 1};
+    const void* channels[] = {&signals.i_a, &signals.i_b, &signals.i_c, &signals.v_d, &signals.frame[0], &signals.frame[1]};
+    for (uint32_t i = 0; i < std::size(channels); i++) recorder.config.address[i] = static_cast<Recorder::Word*>(channels[i]);
+    recorder_start();
+}
+
 void text_request(const char* request, TextOut& out) {
     static bool bootloader_at_reset;
     const auto is = [request](const char* name) { return std::strcmp(request, name) == 0; };
     const bool motor_off = fast_loop.output.mode == FOCMode::OPEN;
-    if (is("name") || is("config")) {
+    if (request[0] == '$') {
+        gdb_request<TextMemory>(request, out, text_request);
+    } else if (is("name") || is("config")) {
         out.put(board_config.name);
     } else if (is("serial")) {
         out.put(serial_number);
@@ -457,18 +535,13 @@ void text_request(const char* request, TextOut& out) {
     } else if (is("cal_take")) {
         calibration_take();
         out.put("ok");
-    } else if (std::strncmp(request, "capture=", 8) == 0) {
-        uint32_t n = 0;
-        std::from_chars(request + 8, request + std::strlen(request), n);
-        for (const uint32_t end = n + 12; n < end && n < align_capture.count; n++) {
-            const auto& s = align_capture.sample[n];
-            for (const int16_t value : {s.i_a, s.i_b, s.i_c, s.v_d}) {
-                out.put_number(static_cast<int64_t>(value));
-                out.put(' ');
-            }
-            out.put_hex(s.frame, sizeof(s.frame));
-            out.put(s.bad ? " 1\n" : " 0\n");
-        }
+    } else if (is("recorder")) {
+        recorder_describe(out);
+    } else if (is("record")) {
+        out.put(recorder_start() ? "ok" : "these settings do not work");
+    } else if (is("record=0")) {
+        recorder.stop();
+        out.put("ok");
     } else if (is("api_length")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
     } else if (std::strncmp(request, "api_name=", 9) == 0) {
@@ -635,6 +708,7 @@ void pin_config() {
     fast_loop.sensors.encoder.start();
     USBPort::start();
     usb.reset();
+    recorder_wait_for_alignment();
     device_hrtim_config<board_hrtim_init>();
     device_irq_config<board_irq_init>(vector_table);   // last: the loops run from here on
     USBPort::connect();

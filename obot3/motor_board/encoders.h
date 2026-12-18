@@ -8,7 +8,7 @@
 //                      that was started the last time, with another one started. The fast
 //                      loop never waits for it, and the position is 20 us old
 //   fault()            the position can not be relied on
-//   capture(to, bad)   the last frame as it came, and whether it was not taken
+//   last_reading(to)   the last frame as it came, and in the last byte 1 if it was not taken
 
 // The iC-Haus ones on SPI3: 8 bit frames at pclk / 16 = 10.6 MHz by DMA1
 // channels 1 and 2. A frame with the position takes 4 us.
@@ -76,9 +76,9 @@ struct IcHausEncoder {
         start();
         return position.update(last_frame);
     }
-    void capture(uint8_t* to, uint8_t& bad) const {
-        for (int i = 0; i < 5; i++) to[i] = last_frame[i];
-        bad = position.bad_in_a_row != 0;
+    void last_reading(uint32_t (&to)[2]) const {
+        std::memcpy(to, last_frame, 5);
+        to[1] = (to[1] & 0xff) | (position.bad_in_a_row != 0 ? 1u << 24 : 0);
     }
     bool fault() const { return position.bad_in_a_row > bad_max; }
 
@@ -133,6 +133,6 @@ struct QuadratureEncoder {
         return difference;
     }
     static bool fault() { return false; }
-    static void capture(uint8_t*, uint8_t&) {}
+    static void last_reading(uint32_t (&)[2]) {}
     uint32_t last = 0;
 };

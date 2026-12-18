@@ -7,10 +7,13 @@
 Uses the python module of motor-realtime. Every failure is printed, and the
 motor is off at the end.
 """
+import struct
 import sys
 import time
 
 import motor
+
+from recorder import Recorder
 
 OPEN, DAMPED, VELOCITY, FAULT = (int(mode) for mode in (motor.ModeDesired.Open, motor.ModeDesired.Damped, motor.ModeDesired.Velocity, motor.ModeDesired.Fault))
 SEQUENCE, HOST_FAULT, FAULT_BIT = 1 << 0, 1 << 16, 1 << 31
@@ -95,6 +98,8 @@ def test_motor(b):
         b.show("iq", "id", "vq")
         check("current at that speed, A", abs(b.number("iq")) < 0.5, b.text("iq"))
 
+    test_recorder(b)
+
     # the electrical zero is found at the same place again
     b.send(motor.ModeDesired.Open)
     time.sleep(1)
@@ -138,6 +143,35 @@ def test_motor(b):
     check("calibration is refused with the motor on", b.text("cal_load") == "the motor is on")
     show_board(b)
     check_timing(b)
+
+
+def test_recorder(b):
+    """The memory requests and the recorder, with a test signal on the motor while it turns."""
+    check("the recorder took the alignment", b.integer("record_state") == 3 and b.integer("record_count") == 1500, b.text("record_state"))
+    recorder = Recorder(b.text)
+    current = recorder.read(recorder.block["buffer"][0], 1500 * 6)
+    check("with its current", max(abs(x[0]) for x in struct.iter_unpack("<4f2I", current)) > 0.1)
+    check("memory that is not there", b.text("$m30000000,4") == "E14", b.text("$m30000000,4"))
+
+    b.send(motor.ModeDesired.Velocity, 5)
+    time.sleep(0.5)
+    data = recorder.record(["excitation", "i_d_desired", "i_d", "v_d", "encoder"], 3000, test=("i_d", 0.2), hold=10)
+    e, desired, i_d = data["excitation"], data["i_d_desired"], data["i_d"]
+    levels = {round(x, 3) for x in e}
+    check("the test signal", levels == {-0.2, 0.2} and all(abs(x - y) < 1e-5 for x, y in zip(e, desired)), levels)
+    held = [n for n in range(1, len(e)) if e[n] != e[n - 1]]
+    check("every pwm period is there", all((n - held[0]) % 10 == 0 for n in held), held[:5])
+    follows = sum(x * y for x, y in zip(e[:-5], i_d[5:])) / len(e) / 0.2**2
+    check("the current follows it", 0.3 < follows < 1.5, follows)
+    data = recorder.record(["encoder", "i_q"], 4000, decimation=25)
+    turned = (data["encoder"][-1] - data["encoder"][0]) / 2048 * 6.2832 / (3999 * 25 / 50000)
+    check("velocity in a slower recording, rad/s", abs(turned - 5) < 0.3, turned)
+    try:
+        recorder.record([("nothing", 0x08000000, "I")], 10)
+        check("the recorder takes ram only", False)
+    except ValueError as e:
+        check("the recorder takes ram only", True, e)
+    check("no error after the recordings", b.integer("error") == 0, hex(b.integer("error")))
 
 
 def test_encoder(b):

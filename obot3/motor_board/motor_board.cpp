@@ -284,7 +284,10 @@ void main_loop_sense() {
 
 char serial_number[13];
 extern const USBApplication usb_application;
-constinit USBDevice<USBPort, usb_application> usb;
+// The status goes out at the end of the main loop, whose length varies: the time between
+// two of them has to be looked at
+using BoardUSBPort = BasicUSBPort<USBPortConfig{.check_newest_time = true}>;
+constinit USBDevice<BoardUSBPort, usb_application> usb;
 volatile bool reset_request, bootloader_request;
 
 constexpr USBApplication usb_application = {
@@ -308,7 +311,7 @@ constexpr USBApplication usb_application = {
         if (command.mode_desired == obot::BOARD_RESET) reset_request = true; },
     .detach = [] { bootloader_request = true; },
 };
-void usb_isr() { USBPort::interrupt(usb); }
+void usb_isr() { BoardUSBPort::interrupt(usb); }
 
 volatile float temperature = 0;             // deg C, the processor
 
@@ -495,8 +498,8 @@ constexpr TextVariable text_variables[] = {
     READ_INT("t_exec_mainloop", t_exec_mainloop),
     READ_INT("t_exec_mainloop_max", t_exec_mainloop_max),
     READ_INT("cpu_frequency", CPU_FREQUENCY_HZ),
-    READ_INT("usb_errors", USBPort::errors),
-    READ_INT("usb_resets", USBPort::resets),
+    READ_INT("usb_errors", BoardUSBPort::errors),
+    READ_INT("usb_resets", BoardUSBPort::resets),
 };
 #undef TUNE
 #undef NOTCH
@@ -687,7 +690,7 @@ GlobalTask<void, 2, 160> system_task(CycleScheduler& sched) {
         adc_start_injected<1>();
 
         if (bootloader_request || reset_request) {
-            USBPort::disconnect();                  // and with it the host's commands
+            BoardUSBPort::disconnect();                  // and with it the host's commands
             GateDriverIO::enable(false);            // the motor off
             co_await sched.async_delay_us(10'000);
             if (bootloader_request) system_reset_to_bootloader();
@@ -784,7 +787,7 @@ GlobalTask<void, 4, 96> led_task(CycleScheduler& sched) {
     }
 }
 
-auto text_task_instance = usb_text_task<USBPort>(sched, usb, text_request, calibration_request_time_us);
+auto text_task_instance = usb_text_task<BoardUSBPort>(sched, usb, text_request, calibration_request_time_us);
 auto system_task_instance = system_task(sched);
 auto gate_driver_task_instance = gate_driver_task(sched);
 auto led_task_instance = led_task(sched);
@@ -818,12 +821,12 @@ void pin_config() {
     calibration_apply();
     encoder_ok = BoardEncoder::init();
     fast_loop.sensors.encoder.start();
-    USBPort::start();
+    BoardUSBPort::start();
     usb.reset();
     recorder_wait_for_alignment();
     device_hrtim_config<board_hrtim_init>();
     device_irq_config<board_irq_init>(vector_table);   // last: the loops run from here on
-    USBPort::connect();
+    BoardUSBPort::connect();
 }
 
 void os_loop() {

@@ -186,8 +186,9 @@ void text_request(const char* request, TextOut& out) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
     } else if (std::strncmp(request, "api_name=", 9) == 0) {
         uint32_t index = 0;
-        std::from_chars(request + 9, request + std::strlen(request), index);
-        if (index < std::size(text_variables)) out.put(text_variables[index].name);
+        const char* const end = request + std::strlen(request);
+        const auto number = std::from_chars(request + 9, end, index);
+        if (number.ec == std::errc{} && number.ptr == end && index < std::size(text_variables)) out.put(text_variables[index].name);
     } else if (is("help")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
         out.put(" variables:\n");
@@ -210,7 +211,8 @@ GlobalTask<void, 2, 160> status_task(CycleScheduler& sched) {
     uint32_t wake_time = get_clock();
     while (true) {
         wake_time += CPU_FREQUENCY_HZ / 10'000;
-        if (static_cast<int32_t>(get_clock() - wake_time) > 0) wake_time = get_clock();
+        // late: a whole period from now on. Two in a row would be closer than tx_newest may have them
+        if (static_cast<int32_t>(get_clock() - wake_time) > 0) wake_time = get_clock() + CPU_FREQUENCY_HZ / 10'000;
         co_await sched.delay_until(wake_time);      // first: the task starts before pin_config
         obot::MotorStatusRegular status{};
         status.mcu_timestamp = get_clock();

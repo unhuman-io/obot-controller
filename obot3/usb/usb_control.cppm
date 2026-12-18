@@ -62,6 +62,7 @@ class USBControl {
 
     void packet_received(bool setup) {
         uint8_t packet[Port::packet_size];
+        refused_ = false;
         const uint32_t count = Port::rx_length(0), length = count < sizeof(packet) ? count : sizeof(packet);
         Port::rx_read(0, packet, length);
         if (setup) {
@@ -85,6 +86,7 @@ class USBControl {
             handler_.finished();
             return;
         }
+        if (refused_) return;       // the next setup packet comes through and ends it
         Port::rx_accept(0);
     }
 
@@ -107,7 +109,10 @@ class USBControl {
 
     void refuse() {
         stage_ = Stage::IDLE;
+        refused_ = true;
+        // both ways: what the host sends with such a request is not taken either
         Port::tx_stall(0);
+        Port::rx_stall(0);
     }
     void send_packet() {
         const uint32_t length = left_ < Port::packet_size ? left_ : Port::packet_size;
@@ -120,7 +125,7 @@ class USBControl {
     Handler& handler_;
     USBRequest request_{};
     Stage stage_ = Stage::IDLE;
-    bool short_ = false;
+    bool short_ = false, refused_ = false;
     uint32_t left_ = 0;
     const uint8_t* next_ = nullptr;
     uint8_t* store_ = nullptr;

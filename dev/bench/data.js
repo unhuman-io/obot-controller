@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797695935893,
+  "lastUpdate": 1797696427606,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -191543,6 +191543,150 @@ window.BENCHMARK_DATA = {
           {
             "name": "Benchmarkcurrent_gain_1800Hz",
             "value": 0.6184,
+            "unit": "A/A",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "committer": {
+            "email": "4740150+leemagnusson@users.noreply.github.com",
+            "name": "leemagnusson",
+            "username": "leemagnusson"
+          },
+          "distinct": true,
+          "id": "1c3279460fe184bc82eea8f794b198b7515c6548",
+          "message": "obot3 motor board: how far off the electrical zero is, from the back emf\n\nWhile the motor turns, the commanded voltages without what the resistance, the\ninductance and the deadband take are the back emf, which is on the q axis alone\nif the zero is right. zero_error has its angle after every few turns, also at\nthe 0.8 rad/s of a slow drive, next to zero_checks and back_emf.\n\nPhase lock leaves the zero up to 14 electrical degrees off on a wheel, and the\nencoder's zero saved on a board had nothing that looked after it. The zeros that\nwere measured this way by hand on r1, with the wheels lifted, are within 1.4\ndegrees after a restart. The cost is a pass of every tenth main loop.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T07:44:49-08:00",
+          "tree_id": "e326c04d829b57c4e15ea0952dd0cf56795616ea",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/1c3279460fe184bc82eea8f794b198b7515c6548"
+        },
+        "date": 1797696426106,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles_llvm",
+            "value": 806,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles_llvm",
+            "value": 2864,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles_llvm",
+            "value": 2865.37,
+            "unit": "cycles",
+            "extra": "2869 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period_llvm",
+            "value": 3400,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles_llvm",
+            "value": 808.159,
+            "unit": "cycles",
+            "extra": "808 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period_llvm",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size_llvm",
+            "value": 171056,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size_llvm",
+            "value": 6924,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size_llvm",
+            "value": 173544,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size_llvm",
+            "value": 6520,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size_llvm",
+            "value": 88548,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used_llvm",
+            "value": 2599,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used_llvm",
+            "value": 7467,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used_llvm",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime_llvm",
+            "value": 35228912,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkcurrent_gain_600Hz",
+            "value": 0.6988,
+            "unit": "A/A",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkcurrent_gain_1000Hz",
+            "value": 0.6448,
+            "unit": "A/A",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkcurrent_gain_1800Hz",
+            "value": 0.6159,
             "unit": "A/A",
             "extra": "0 times"
           }

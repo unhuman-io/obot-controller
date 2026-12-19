@@ -3,6 +3,7 @@
 // tmotor_driver gains.
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <cstdint>
 #include <numbers>
 #include "../motorlib/motor_messages/motor_messages.h"
@@ -171,6 +172,62 @@ int main() {
     FirstOrderLowPassFilter filter(main_dt, 100);
     float filtered = 0;
     for (int i = 0; i < 16; i++) filtered = filter.update(1);   // 1.6 ms, a time constant of the 100 Hz filter
+    // the notch: its gain at some frequencies against the continuous one, and none of it for a constant
+    for (const float frequency : {20.f, 100.f, 190.f, 400.f, 1500.f}) {
+        NotchFilter notch(main_dt, {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f});
+        double in_phase = 0, quadrature = 0;
+        for (int i = 0; i < 20000; i++) {
+            const double angle = 2 * std::numbers::pi * frequency * main_dt * i;
+            const float out = notch.update(std::sin(angle));
+            if (i >= 10000) {
+                in_phase += out * std::sin(angle) / 5000;
+                quadrature += out * std::cos(angle) / 5000;
+            }
+        }
+        const double r = frequency / 190, gain = std::hypot(1 - r * r, .2 * r) / std::hypot(1 - r * r, r);
+        CHECK(std::fabs(std::hypot(in_phase, quadrature) - gain) < .03, "notch at %g Hz: %g, %g", frequency, std::hypot(in_phase, quadrature), gain);
+    }
+    {
+        NotchFilter notch(main_dt, {.frequency_hz = 190, .zero_damping = .1f, .damping = .5f});
+        notch.init(3);
+        float worst = 0;
+        for (int i = 0; i < 1000; i++) worst = std::fmax(worst, std::fabs(notch.update(3) - 3));
+        CHECK(worst < 1e-3f, "notch keeps a constant: %g", worst);
+        notch.set(main_dt, {});
+        CHECK(notch.update(7) == 7, "no notch");
+    }
+    // the velocity controller's filter is the one that can be tuned
+    {
+        VelocityController<controller_param, main_dt> controller;
+        controller.set_velocity_filter_frequency(100);
+        controller.init(0);
+        obot::MotorCommand command{};
+        float position = 0, out = 0;
+        for (int i = 0; i < 16; i++) out = controller.step(command, position += .01f * main_dt);
+        VelocityController<controller_param, main_dt> other;
+        other.init(0);
+        float other_position = 0, other_out = 0;
+        for (int i = 0; i < 16; i++) other_out = other.step(command, other_position += .01f * main_dt);
+        CHECK(std::fabs(out) < .9f * std::fabs(other_out) && controller.get_velocity_filter_frequency() > 99, "a slower velocity filter: %g, %g", out, other_out);
+    }
+    // left at 20 rad/s and entered again at rest: with nothing of that speed in it
+    {
+        VelocityController<controller_param, main_dt> controller;
+        controller.set_velocity_filter_frequency(100);
+        obot::MotorCommand command{};
+        command.velocity_desired = 20;
+        float position = 0, worst = 0;
+        controller.init(0);
+        for (int i = 0; i < 1000; i++) controller.step(command, position += 20 * main_dt);
+        controller.init(position, 0);
+        command.velocity_desired = 0;
+        for (int i = 0; i < 100; i++) worst = std::fmax(worst, std::fabs(controller.step(command, position)));
+        CHECK(worst < .01f, "velocity controller entered again at rest: %g A", worst);
+    }
+    {
+        NotchFilter notch(main_dt, {.frequency_hz = 190, .zero_damping = -.1f, .damping = .5f});
+        CHECK(notch.update(7) == 7, "no notch with zeros on the wrong side");
+    }
     CHECK(std::fabs(filtered - (1 - std::exp(-1.f))) < .03f, "first order filter after one time constant %g", filtered);
     RateLimiter limiter(.1f);
     limiter.step(1);

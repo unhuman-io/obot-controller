@@ -1,5 +1,6 @@
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include "motor_board.h"
 #include "basic_config.h"
@@ -13,8 +14,8 @@
 // configuration the motor and its encoder, control/supervisor.cppm the start
 // and the faults, calibration/ what belongs to the one board.
 //
-// It is at the start of the flash and loaded with dfu-util. A loop or a
-// background that stops ends in the processor's bootloader, by the watchdog.
+// It is behind the USB bootloader (bootloader/usb_bootloader.cpp), where a loop
+// or a background that stops ends, by the watchdog, and is loaded with dfu-util.
 
 // ---------------------------------------------------------------- the loops
 
@@ -84,7 +85,7 @@ struct BoardConfig : BasicDefaultConfig {
         main_loop_frequency = main_loop_frequency_hz;
     }
     using FastLoopSensorPolicy = BoardFastLoopSensors;
-    using FastLoopControllerType = FOC<board_config.foc, 1.f / pwm_frequency_hz>;
+    using FastLoopControllerType = BoardCurrentController;
     using FastLoopOutputPolicy = BoardPWM;
     using MainLoopSensorPolicy = BoardSensorPolicy;
     using MainLoopControllerPolicy = BoardControllerPolicy;
@@ -102,6 +103,7 @@ void fast_loop_isr() {
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
     MySystem::fast_loop.update();
+    recorder.step();
     adc_injected_end_of_sequence_clear<5>();
     t_period_fastloop = t_start - t_last;
     t_last = t_start;
@@ -132,7 +134,9 @@ struct MotorCalibration {
         CURRENT_BIAS    = 1 << 2,
     };
     uint32_t valid = 0;                     // the ones that have been set
-    int32_t electrical_zero = 0;            // encoder counts where an alignment holds the rotor
+    // where an alignment holds the rotor, in turns of the motor's shaft as an
+    // unsigned 0.32 fixed point number: the same for every encoder, and differences wrap by themselves
+    uint32_t electrical_zero = 0;
     int32_t position_zero = 0;              // encoder counts where the position is 0
     float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
     constexpr bool has(Valid which) const { return (valid & which) != 0; }
@@ -177,7 +181,7 @@ void calibration_apply() {
     std::atomic_signal_fence(std::memory_order_seq_cst);
     stored_bias_known = c.has(C::CURRENT_BIAS);
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
-        s.electrical_zero = c.electrical_zero;
+        s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
     }
 }
@@ -187,7 +191,7 @@ void calibration_take() {
     using C = MotorCalibration;
     const auto& s = fast_loop.sensors;
     if (zero_known && BoardEncoder::absolute) {
-        calibration_data.electrical_zero = s.electrical_zero;
+        calibration_data.electrical_zero = turn_from_counts(s.electrical_zero, BoardEncoder::cpr);
         calibration_data.valid |= C::ELECTRICAL_ZERO;
     }
     if (supervisor.current_zero_known) {
@@ -198,12 +202,11 @@ void calibration_take() {
 
 // From the main loop, once an alignment has ended
 void alignment_done() {
-    constexpr int32_t turn = BoardEncoder::cpr / static_cast<int32_t>(board_config.foc.num_poles);      // electrical
     if (calibration_data.has(MotorCalibration::ELECTRICAL_ZERO)) {
-        int32_t difference = (fast_loop.sensors.electrical_zero - calibration_data.electrical_zero) % turn;
-        if (difference > turn / 2) difference -= turn;
-        if (difference < -turn / 2) difference += turn;
-        align_difference = 360.f * difference / turn;
+        const uint32_t found = turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr);
+        // times the electrical turns in one of the shaft, it wraps once per electrical turn
+        const int32_t electrical = (found - calibration_data.electrical_zero) * static_cast<uint32_t>(board_config.foc.num_poles);
+        align_difference = electrical * (360.f / 4294967296.f);
     }
     zero_known = true;
     alignments = alignments + 1;
@@ -212,6 +215,8 @@ void alignment_done() {
 // --------------------------------------------------------- around the loops
 
 SupervisorInput supervisor_input() {
+    const bool overcurrent = fast_loop.sensors.overcurrent;
+    if (overcurrent) fast_loop.sensors.overcurrent = false;     // the supervisor keeps it
     if (supervisor.aligned) {
         supervisor.aligned = false;
         alignment_done();
@@ -220,6 +225,7 @@ SupervisorInput supervisor_input() {
         .driver_ready = gate_driver_ready,
         .driver_fault = gate_driver_ready && gate_driver_fault(),
         .encoder_fault = fast_loop.sensors.encoder.fault(),
+        .overcurrent = overcurrent && supervisor.current_zero_known,    // the zero comes from that of an amplifier that was off
         .init_failure = !encoder_ok || bias_fault,
         .zero_known = zero_known,
         .bus_voltage = fast_loop.sensors.vbus,
@@ -338,7 +344,13 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
-//   go_to_bootloader=b007, reset        into the processor's bootloader at the reset
+//   recorder                            where the recorder, the test signal and the signals are: lines
+//                                       of a name, an address and a length in words, then the signals
+//                                       with their addresses and types
+//   record, record=0                    starts the recorder and the test signal, stops them.
+//                                       At a start of the board it waits for the alignment
+//   $<packet>                           the gdb requests of text_api.h: memory
+//   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
 #define READ(name, value)         text_float(name, [] { return static_cast<float>(value); })
@@ -348,6 +360,14 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
     text_int(name, [] { return static_cast<int64_t>(calibration_data.member); }, [](int64_t v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
 #define CALIBRATION_FLOAT(name, member, bit) \
     text_float(name, [] { return calibration_data.member; }, [](float v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
+// The main loop's filter: it is changed between two of its passes
+#define NOTCH(name, member) \
+    text_float(name, [] { return main_loop.controller.velocity_controller.get_notch().member; }, [](float v) { \
+        NotchParam notch = main_loop.controller.velocity_controller.get_notch(); \
+        notch.member = v; \
+        NVIC_DisableIRQ(HRTIM1_Master_IRQn); \
+        main_loop.controller.velocity_controller.set_notch(notch); \
+        NVIC_EnableIRQ(HRTIM1_Master_IRQn); })
 constexpr TextVariable text_variables[] = {
     // the calibration: setting one marks it as valid
     CALIBRATION_INT("cal_electrical_zero", electrical_zero, ELECTRICAL_ZERO),
@@ -377,6 +397,12 @@ constexpr TextVariable text_variables[] = {
     TUNE("vki", main_loop.controller.velocity_controller.pid().ki_),
     TUNE("vki_limit", main_loop.controller.velocity_controller.pid().ki_limit_),
     TUNE("vmax", main_loop.controller.velocity_controller.pid().command_max_),
+    text_float("vvel_filter", [] { return main_loop.controller.velocity_controller.get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.set_velocity_filter_frequency(hz); }),
+    NOTCH("vnotch", frequency_hz),                      // Hz, 0: none
+    NOTCH("vnotch_zero", zero_damping),
+    NOTCH("vnotch_damping", damping),
+    text_float("voutput_filter", [] { return main_loop.controller.velocity_controller.pid().get_output_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_output_filter_frequency(hz); }),
+    text_float("iq_filter", [] { return fast_loop.controller.get_current_filter_frequency(); }, [](float hz) { fast_loop.controller.set_current_filter_frequency(hz); }),
 
     // measured
     FAST_STATUS("ia", measured.i_a),
@@ -398,7 +424,7 @@ constexpr TextVariable text_variables[] = {
 
     // the encoder and its electrical zero
     READ_INT("menc", fast_loop.get_status().measured.motor_encoder),
-    READ_INT("electrical_zero_pos", fast_loop.sensors.electrical_zero),
+    READ_INT("electrical_zero", turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr)),     // 2^32 is a turn of the shaft
     READ_INT("zero_known", zero_known),
     READ_INT("alignments", alignments),
     READ("align_difference", align_difference),
@@ -413,8 +439,13 @@ constexpr TextVariable text_variables[] = {
     // the supervisor: 0 waits for supply, gate driver and encoder, 1 current zero, 2 aligns, 3 runs
     READ_INT("phase", supervisor.phase),
     READ_INT("error", supervisor.error().all),
+    READ_INT("fault_phase", supervisor.fault_phase),        // of the last fault, and how long after its start, s
+    READ("fault_time", static_cast<float>(supervisor.fault_ticks) / main_loop_frequency_hz),
     READ_INT("mode", main_loop.controller.status.read().flags.mode),
     TUNE("host_timeout", supervisor.host_timeout),      // s, 0: none
+    TUNE("align_current", supervisor.align_current),    // A
+    READ_INT("record_state", recorder.state),           // 1 waits for an alignment, 2 runs, 3 done
+    READ_INT("record_count", recorder.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
     READ_INT("drv_fault", gate_driver_fault()),
@@ -433,17 +464,91 @@ constexpr TextVariable text_variables[] = {
     READ_INT("usb_resets", USBPort::resets),
 };
 #undef TUNE
+#undef NOTCH
 #undef READ
 #undef READ_INT
 #undef FAST_STATUS
 #undef CALIBRATION_INT
 #undef CALIBRATION_FLOAT
 
+struct TextMemory {
+    static uint32_t read(uint32_t address, uint8_t* data, uint32_t length) { return memory_read(address, data, length); }
+    static uint32_t write(uint32_t address, const uint8_t* data, uint32_t length) { return memory_write(address, data, length); }
+};
+
+struct Signal {
+    const char* name;
+    const void* address;
+    char type;                  // as python's struct has them
+};
+constexpr Signal signal_list[] = {
+    {"i_a", &signals.i_a, 'f'},
+    {"i_b", &signals.i_b, 'f'},
+    {"i_c", &signals.i_c, 'f'},
+    {"i_d", &signals.i_d, 'f'},
+    {"i_q", &signals.i_q, 'f'},
+    {"i_d_desired", &signals.i_d_desired, 'f'},
+    {"i_q_desired", &signals.i_q_desired, 'f'},
+    {"v_d", &signals.v_d, 'f'},
+    {"v_q", &signals.v_q, 'f'},
+    {"vbus", &signals.vbus, 'f'},
+    {"excitation", &signals.excitation, 'f'},
+    {"electrical_position", &signals.electrical_position, 'f'},
+    {"encoder", &signals.encoder, 'i'},
+    {"frame0", &signals.frame[0], 'I'},
+    {"frame1", &signals.frame[1], 'I'},
+};
+
+uint32_t address_of(const volatile void* p) { return reinterpret_cast<uint32_t>(p); }
+
+void recorder_describe(TextOut& out) {
+    const auto line = [&out](const char* name, const volatile void* address) {
+        out.put(name);
+        out.put(' ');
+        out.put_number(static_cast<int64_t>(address_of(address)));
+        out.put(' ');
+    };
+    const auto block = [&](const char* name, const volatile void* address, uint32_t size) {
+        line(name, address);
+        out.put_number(static_cast<int64_t>(size / 4));
+        out.put('\n');
+    };
+    block("config", &recorder.config, sizeof(recorder.config));
+    block("buffer", recorder.buffer, sizeof(recorder.buffer));
+    block("test_signal", &excitation.config, sizeof(excitation.config));
+    for (const Signal& signal : signal_list) {
+        line(signal.name, signal.address);
+        out.put(signal.type);
+        out.put('\n');
+    }
+}
+
+// The fast loop reads the channels, where a fault would end everything: ram only
+bool recorder_start() {
+    recorder.stop();
+    excitation.start();
+    return recorder.start([](const volatile void* p) {
+        const uint32_t address = address_of(p);
+        return (address & 3) == 0 && address >= 0x20000000 && address < address_of(&_estack);
+    });
+}
+
+// At the start: the first 0.65 s of the alignment, in which its current comes up,
+// for a motor that doesn't start
+void recorder_wait_for_alignment() {
+    recorder.config = {.channels = 6, .decimation = 12, .samples = Recorder::words / 6, .lead = 1, .on_trigger = 1};
+    const void* channels[] = {&signals.i_a, &signals.i_b, &signals.i_c, &signals.v_d, &signals.frame[0], &signals.frame[1]};
+    for (uint32_t i = 0; i < std::size(channels); i++) recorder.config.address[i] = static_cast<Recorder::Word*>(channels[i]);
+    recorder_start();
+}
+
 void text_request(const char* request, TextOut& out) {
     static bool bootloader_at_reset;
     const auto is = [request](const char* name) { return std::strcmp(request, name) == 0; };
     const bool motor_off = fast_loop.output.mode == FOCMode::OPEN;
-    if (is("name") || is("config")) {
+    if (request[0] == '$') {
+        gdb_request<TextMemory>(request, out, text_request);
+    } else if (is("name") || is("config")) {
         out.put(board_config.name);
     } else if (is("serial")) {
         out.put(serial_number);
@@ -461,6 +566,13 @@ void text_request(const char* request, TextOut& out) {
         out.put("ok");
     } else if (is("cal_take")) {
         calibration_take();
+        out.put("ok");
+    } else if (is("recorder")) {
+        recorder_describe(out);
+    } else if (is("record")) {
+        out.put(recorder_start() ? "ok" : "these settings do not work");
+    } else if (is("record=0")) {
+        recorder.stop();
         out.put("ok");
     } else if (is("api_length")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
@@ -609,10 +721,8 @@ auto led_task_instance = led_task(sched);
 
 // ------------------------------------------------------------------- start
 
-// The first thing out of reset, before there are any variables
+// The bootloader has started the watchdog
 void clock_config() {
-    system_start();
-    watchdog_start();
     device_rcc_clock_config<board_rcc_clock_init>();
 }
 
@@ -639,6 +749,7 @@ void pin_config() {
     fast_loop.sensors.encoder.start();
     USBPort::start();
     usb.reset();
+    recorder_wait_for_alignment();
     device_hrtim_config<board_hrtim_init>();
     device_irq_config<board_irq_init>(vector_table);   // last: the loops run from here on
     USBPort::connect();

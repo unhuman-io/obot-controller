@@ -10,6 +10,10 @@ constexpr MotorBoardConfig board_config = [] {
     MotorBoardConfig c = wheel_config("wl", .0005f, drv8323::CSAGain::X40);
     c.encoder_dir = -1;
     c.phase_mode = -1;
+    // Its iC-MU is noisier than the right wheel's encoder: slower filters. On the floor, next to the
+    // notch, they more than halve the noise that is left, and the stiffness stays
+    c.controller.velocity.velocity_filter_frequency_hz = 200;
+    c.controller.velocity.output_filter_frequency_hz = 200;
     // measured on board number 238
     c.current_gain[0] = .975f;
     c.current_gain[1] = .975f;

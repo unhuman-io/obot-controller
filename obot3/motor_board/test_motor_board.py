@@ -13,6 +13,7 @@ import time
 
 import motor
 
+import current_response
 from recorder import Recorder
 
 OPEN, DAMPED, VELOCITY, FAULT = (int(mode) for mode in (motor.ModeDesired.Open, motor.ModeDesired.Damped, motor.ModeDesired.Velocity, motor.ModeDesired.Fault))
@@ -134,6 +135,7 @@ def test_motor(b):
         check("current at that speed, A", abs(b.number("iq")) < 0.5, b.text("iq"))
 
     test_recorder(b)
+    test_current_response(b)
 
     # the electrical zero is found at the same place again
     b.send(motor.ModeDesired.Open)
@@ -209,6 +211,29 @@ def test_recorder(b):
     except ValueError as e:
         check("the recorder takes ram only", True, e)
     check("no error after the recordings", b.integer("error") == 0, hex(b.integer("error")))
+
+
+# The test rack's motor, from its recorded voltages and currents: ohm and H of a phase, and pwm periods
+RACK_MOTOR = {"resistance": 4.23, "inductance": 0.278e-3, "delay": 1.98}
+
+
+def test_current_response(b):
+    """The current controllers do what their gains make of this motor: not only that they follow, but
+    with the right scale, delay and filter. Other gains need no other numbers here."""
+    # of the q axis. The d axis has the same ones in this motor's board_config.h
+    kp, ki, filter_hz = (b.number(name) for name in ("ikp", "iki", "iq_filter"))
+    expected = current_response.predicted(kp, ki, filter_hz=filter_hz, **RACK_MOTOR)
+    b.send(motor.ModeDesired.Velocity, 5)
+    time.sleep(0.5)
+    for axis in ("i_q", "i_d"):
+        h = current_response.response(current_response.record(Recorder(b.text), axis))
+        for frequency in (500, 1000, 2000, 4000):
+            (gain, phase), (gain_expected, phase_expected) = current_response.at(h, frequency), current_response.at(expected, frequency)
+            check(f"{axis} at {frequency} Hz", abs(gain - gain_expected) < 1 and abs(phase - phase_expected) < 6,
+                  f"{gain:.2f} dB {phase:.1f} deg, from the gains {gain_expected:.2f} dB {phase_expected:.1f} deg")
+        measured, wanted = current_response.bandwidth(h), current_response.bandwidth(expected)
+        check(f"{axis} bandwidth, 90 degrees late, Hz", abs(measured - wanted) < 300, f"{measured:.0f}, from the gains {wanted:.0f}")
+    check("no error after it", b.integer("error") == 0, hex(b.integer("error")))
 
 
 def test_encoder(b):

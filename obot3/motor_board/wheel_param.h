@@ -43,6 +43,9 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         // is more than the fit. The boards go to 69 and 80 deg C, most of it from the pwm alone
         .heat_capacity = 880,
         .thermal_resistance = 1.5f,
+        // Where the wheel stands makes +-7 deg C, the noise of a probe 3: 7 positions over half an
+        // electrical turn of both wheels, cold at 17 to 18 deg C. Their means are resistance_25 to 2 deg C
+        .probe_error = 7,
         // 6.6 Nm and 25 W: 20 to 45 deg C above the surroundings if it stays that long
         .current_limit = 10,
     };

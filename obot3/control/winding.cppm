@@ -41,6 +41,19 @@ constexpr float deadband_loss(const DeadbandParam& param, float current) {
     return current < 0 ? -last_loss : last_loss;
 }
 
+// The same for currents in the d, q frame at an electrical angle, with the transforms of foc.cppm
+struct DQ {
+    float d, q;
+};
+inline DQ deadband_dq(const DeadbandParam& param, float angle, float i_d, float i_q) {
+    const Sincos sc = sincos1(angle);
+    constexpr float half_sqrt3 = .8660254f;
+    const float alpha = sc.cos * i_d + sc.sin * i_q, beta = -sc.sin * i_d + sc.cos * i_q;
+    const float a = deadband_loss(param, alpha), b = deadband_loss(param, -.5f * alpha + half_sqrt3 * beta), c = deadband_loss(param, -.5f * alpha - half_sqrt3 * beta);
+    const float error_alpha = (2 * a - b - c) / 3, error_beta = (b - c) / (2 * half_sqrt3);
+    return {sc.cos * error_alpha - sc.sin * error_beta, sc.sin * error_alpha + sc.cos * error_beta};
+}
+
 struct WindingParam {
     float resistance_25 = 0;                // ohm of a phase at 25 deg C. 0: there is no estimate
     float num_poles = 1;                    // electrical revolutions per one of the shaft
@@ -147,6 +160,7 @@ class WindingTemperature {
         return 0;
     }
 
+    float resistance_at(float temperature) const { return resistance_25 * (1 + param.temperature_coefficient * (temperature - 25)); }
     float temperature_of(float resistance) const { return 25 + (resistance / resistance_25 - 1) / param.temperature_coefficient; }
     // The last probe was at this temperature: the resistance at 25 deg C from it. False: there is none.
     // Not while update() may come in between
@@ -200,18 +214,9 @@ class WindingTemperature {
         s.current += in.i_d;
         s.n++;
     }
-    // The deadband's error on the d axis, with the transforms of foc.cppm
-    static float deadband_d(const WindingInput& in) {
-        const Sincos sc = sincos1(in.electrical_position * param.num_poles);
-        constexpr float half_sqrt3 = .8660254f;
-        const float alpha = sc.cos * in.i_d + sc.sin * in.i_q, beta = -sc.sin * in.i_d + sc.cos * in.i_q;
-        const float a = deadband_loss(param.deadband, alpha), b = deadband_loss(param.deadband, -.5f * alpha + half_sqrt3 * beta),
-                    c = deadband_loss(param.deadband, -.5f * alpha - half_sqrt3 * beta);
-        const float error_alpha = (2 * a - b - c) / 3, error_beta = (b - c) / (2 * half_sqrt3);
-        return in.bus_voltage * (sc.cos * error_alpha - sc.sin * error_beta);
-    }
+    static float deadband_d(const WindingInput& in) { return in.bus_voltage * deadband_dq(param.deadband, in.electrical_position * param.num_poles, in.i_d, in.i_q).d; }
     void model(float current_squared) {
-        const float r = resistance_25 * (1 + param.temperature_coefficient * (temperature - 25));
+        const float r = resistance_at(temperature);
         const float heat = 1.5f * r * current_squared;
         const float rise = divider * dt / param.heat_capacity;
         // a float's last digit is more than what one step adds

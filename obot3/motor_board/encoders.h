@@ -4,10 +4,11 @@
 //   absolute           the count says the rotor's angle after a power up, so a stored electrical zero holds
 //   pins(init)         its pins, at compile time
 //   init()             at the start, before the interrupts. False: it is not there
-//   start(), finish()  a reading: the counts since the last one. The fast loop takes the one
-//                      that it started the last time, so it never waits, and the position
-//                      is 20 us old
+//   start(), next()    the first reading, and then in every fast loop the counts of the reading
+//                      that was started the last time, with another one started. The fast
+//                      loop never waits for it, and the position is 20 us old
 //   fault()            the position can not be relied on
+//   capture(to, bad)   the last frame as it came, and whether it was not taken
 
 // The iC-Haus ones on SPI3: 8 bit frames at pclk / 16 = 10.6 MHz by DMA1
 // channels 1 and 2. A frame with the position takes 4 us.
@@ -75,14 +76,21 @@ struct IcHausEncoder {
     }
 
     void start() { Bus::start(chip(), command, frame, Position::frame_length); }
-    int32_t finish() {
+    // The next frame is on its way before anything is done with the last one
+    int32_t next() {
         Bus::finish();
-        return position.update(frame);
+        for (int i = 0; i < 5; i++) last_frame[i] = frame[i];
+        start();
+        return position.update(last_frame);
+    }
+    void capture(uint8_t* to, uint8_t& bad) const {
+        for (int i = 0; i < 5; i++) to[i] = last_frame[i];
+        bad = position.bad_in_a_row != 0;
     }
     bool fault() const { return position.bad_in_a_row > bad_max; }
 
     static constexpr uint8_t command[8] = {Position::opcode};
-    uint8_t frame[8] = {};
+    uint8_t frame[8] = {}, last_frame[5] = {};
     Position position{};
 
  private:
@@ -128,12 +136,13 @@ struct QuadratureEncoder {
         return true;
     }
     void start() {}
-    int32_t finish() {
+    int32_t next() {
         const uint32_t now = TIM2->CNT;
         const int32_t difference = now - last;
         last = now;
         return difference;
     }
     static bool fault() { return false; }
+    static void capture(uint8_t*, uint8_t&) {}
     uint32_t last = 0;
 };

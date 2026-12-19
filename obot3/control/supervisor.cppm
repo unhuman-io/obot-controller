@@ -32,6 +32,7 @@ struct SupervisorInput {
     bool driver_ready = false;      // the gate driver is enabled and has its settings
     bool driver_fault = false;
     bool encoder_fault = false;
+    bool overcurrent = false;
     bool init_failure = false;      // something that the board needs did not start
     bool zero_known = false;        // the encoder's electrical zero
     float bus_voltage = 0;
@@ -63,6 +64,7 @@ class Supervisor {
             if (in.driver_fault) error_.driver_fault = 1;
             if (!in.driver_ready) error_.driver_not_enabled = 1;
             if (in.encoder_fault) error_.motor_encoder = 1;
+            if (in.overcurrent) error_.motor_overcurrent = 1;
         }
         if (voltage_high) error_.bus_voltage_high = 1;
         if (in.init_failure) error_.init_failure = 1;
@@ -93,7 +95,8 @@ class Supervisor {
                 break;
             case SupervisorPhase::ALIGN:
                 command.mode_desired = obot::PHASE_LOCK;
-                command.current_desired = param.align_current;
+                // up over the first quarter: a step would put all the voltage there is on the motor
+                command.current_desired = align_current * (ticks_ * dt < param.align_time / 4 ? ticks_ * dt / (param.align_time / 4) : 1);
                 if (ticks_ * dt < param.align_time) break;
                 aligned = true;
                 enter(SupervisorPhase::RUN);
@@ -131,6 +134,7 @@ class Supervisor {
     SupervisorPhase fault_phase = SupervisorPhase::WAIT;
     uint32_t fault_ticks = 0;
     float host_timeout = param.host_timeout;            // in use: can be changed while it runs
+    float align_current = param.align_current;          // A, the same
     volatile bool align_request = false;                // an alignment now, when the host has the motor open
     volatile bool aligned = false;                      // one has ended: taken back by who uses it
     volatile bool driver_clear_request = false;         // the gate driver's own latched faults are to be cleared

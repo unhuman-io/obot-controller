@@ -56,6 +56,7 @@ struct MotorBoardConfig {
     bool has_gate_driver = true;            // false: a board without one, whose pins may be something else
     bool gate_driver_answers = true;        // false: a board whose gate driver can not be read, so its settings are not checked
     float bias_max = 5;                     // A: a current sensor whose zero is farther off than this is broken
+    float current_max = 0;                  // A, a phase above this in two readings in a row is a fault. 0: none
     FOCParam foc{};
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
@@ -320,6 +321,20 @@ struct BoardMeasurement {
     float motor_velocity = 0;               // rad/s
 };
 
+// The first 30 ms of an alignment at the rate of the fast loop, for a motor that
+// does not start
+struct AlignCapture {
+    struct Sample {
+        int16_t i_a, i_b, i_c, v_d;         // 10 mA, 10 mV
+        uint8_t frame[5];                   // of the encoder, as it came
+        uint8_t bad;                        // 1: that was not taken
+    };
+    static constexpr uint32_t size = 1500;
+    Sample sample[size];
+    volatile uint32_t count = size;         // full: it waits for the next alignment
+};
+inline AlignCapture align_capture;
+
 struct BoardFastLoopSensors {
     static constexpr float adc_gain = -3.3f / 4096 / (board_config.shunt * drv8323::csa_gain(board_config.gate_driver));   // A per count from mid scale
     static constexpr int32_t cpr = BoardEncoder::cpr, rollover = BoardEncoder::rollover;    // the position wraps at +-rollover counts
@@ -330,24 +345,48 @@ struct BoardFastLoopSensors {
     static constexpr int32_t electrical_zero_offset = cpr / static_cast<int32_t>(board_config.foc.num_poles) / 2;
 
     BoardMeasurement update() {
+        // First of all: the frame is to be over when the pwm switches, 5 us after the
+        // middle of the off time and earlier with much voltage on the motor. The right
+        // wheel's iC-PZ misses the frames that an edge falls into
+        const int32_t difference = encoder.next();
         BoardMeasurement m;
         m.timestamp = get_clock();
         m.i_a = gain[0] * (static_cast<int32_t>(adc_read_injected<3>(0)) - 2048) - bias[0];
         m.i_b = gain[1] * (static_cast<int32_t>(adc_read_injected<4>(0)) - 2048) - bias[1];
         m.i_c = gain[2] * (static_cast<int32_t>(adc_read_injected<5>(0)) - 2048) - bias[2];
         m.vbus = vbus;
+        if constexpr (board_config.current_max > 0) {
+            const bool over = fabsf2(m.i_a) > board_config.current_max || fabsf2(m.i_b) > board_config.current_max || fabsf2(m.i_c) > board_config.current_max;
+            if (over && was_over) overcurrent = true;
+            was_over = over;
+        }
+        last_current[0] = m.i_a;
+        last_current[1] = m.i_b;
+        last_current[2] = m.i_c;
 
-        const int32_t difference = encoder.finish();
         wrapped = wrap1(wrapped + difference, rollover);
         m.motor_encoder = wrapped;
         m.motor_position = dir * rad_per_count * wrap1(wrapped - position_zero, rollover);
         m.motor_velocity = dir * rad_per_count * pwm_frequency_hz * difference;
         m.motor_electrical_position = phase_mode * rad_per_count * (wrapped - electrical_zero - electrical_zero_offset);
-        encoder.start();        // the next one
         return m;
     }
     void feedback(const FOCStatus& foc) {
-        if (foc.mode == FOCMode::PHASE_LOCK) electrical_zero = wrapped;
+        const bool align = foc.mode == FOCMode::PHASE_LOCK;
+        if (align) electrical_zero = wrapped;
+        auto& c = align_capture;
+        if (align && !was_align) c.count = 0;
+        was_align = align;
+        if (const uint32_t n = c.count; n < c.size) {
+            auto& s = c.sample[n];
+            const auto scaled = [](float x) { return static_cast<int16_t>(fsat(100 * x, 32000)); };
+            s.i_a = scaled(last_current[0]);
+            s.i_b = scaled(last_current[1]);
+            s.i_c = scaled(last_current[2]);
+            s.v_d = align ? scaled(foc.v_d) : 0;
+            encoder.capture(s.frame, s.bad);
+            c.count = n + 1;
+        }
     }
     // A and from the readings at the crest, where no current flows through the shunts
     float zero_reading(int phase) const {
@@ -357,6 +396,9 @@ struct BoardFastLoopSensors {
     }
 
     BoardEncoder encoder{};
+    float last_current[3] = {};
+    bool was_align = false, was_over = false;
+    volatile bool overcurrent = false;
     int32_t wrapped = 0;
     // from the board's calibration, or measured at the start
     float bias[3] = {};

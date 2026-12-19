@@ -5,10 +5,12 @@
 constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::CSAGain gain) {
     MotorBoardConfig c{.name = name, .shunt = shunt};
     c.gate_driver.csa_gain = gain;
+    c.current_max = 25;
     c.foc = {
         .num_poles = 15,
-        .pi_d = {.kp = 5, .ki = .2f, .ki_limit = 8, .command_max = 10},
-        .pi_q = {.kp = 5, .ki = .2f, .ki_limit = 8, .command_max = 10},
+        // half of the obot_g474's: the current sensors' noise comes out as half the voltage
+        .pi_d = {.kp = 2.5f, .ki = .1f, .ki_limit = 8, .command_max = 10},
+        .pi_q = {.kp = 2.5f, .ki = .1f, .ki_limit = 8, .command_max = 10},
         .current_filter_frequency_hz = 20000,
     };
     c.controller = {

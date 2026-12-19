@@ -74,6 +74,7 @@ struct WindingInput {
     // that is a few degrees off, a d current makes some torque, which a motor
     // under current control alone would follow
     bool controlled = false;
+    bool automatic = true;                  // false: only a probe that is asked for, and one of its own ends
 };
 
 template <WindingParam param, float dt>
@@ -101,15 +102,22 @@ class WindingTemperature {
         }
         const float passed = step_ == 0 ? divider * dt : dt;
         if (!in.controlled) {
-            if (step_ != 0) finish(STOPPED);
+            // a request is not kept for a time when nobody thinks of it any more
+            if (step_ != 0 || probe_request) finish(STOPPED);
+            probe_request = false;
             since_ = since_ < 1e6f ? since_ + passed : since_;
             return 0;
         }
         since_ += passed;
+        if (step_ != 0 && !requested_ && !in.automatic) {
+            finish(STOPPED);
+            return 0;
+        }
         const bool quiet = std::fabs(velocity_) < param.velocity_max && std::fabs(in.i_q) < param.current_max;
         if (step_ == 0) {
-            const bool due = probe_request || (probe_period > 0 && since_ > (probes == 0 ? first_probe : probe_period));
+            const bool due = probe_request || (in.automatic && probe_period > 0 && since_ > (probes == 0 ? first_probe : probe_period));
             if (!due || !quiet) return 0;
+            requested_ = probe_request;
             probe_request = false;
             sum_[0] = sum_[1] = {};
         }
@@ -140,7 +148,8 @@ class WindingTemperature {
     }
 
     float temperature_of(float resistance) const { return 25 + (resistance / resistance_25 - 1) / param.temperature_coefficient; }
-    // The last probe was at this temperature: the resistance at 25 deg C from it. False: there is none
+    // The last probe was at this temperature: the resistance at 25 deg C from it. False: there is none.
+    // Not while update() may come in between
     bool calibrate(float temperature_now) {
         if (probes == 0) return false;
         const float at_25 = resistance / (1 + param.temperature_coefficient * (temperature_now - 25));
@@ -149,6 +158,8 @@ class WindingTemperature {
         temperature = temperature_now;
         variance_ = param.probe_error * param.probe_error;
         deviation_ = param.probe_error;
+        pending_ = pending_deviation_ = 0;
+        steps_ = 0;
         return true;
     }
 
@@ -236,6 +247,7 @@ class WindingTemperature {
     }
 
     uint32_t step_ = 0, steps_ = 0, tick_ = 0;
+    bool requested_ = false;                // the probe that runs
     float since_ = 0, velocity_ = 0, velocity_desired_ = 0;
     Sum sum_[2];
     float deviation_ = 20;                  // the root of that, for every pass of the main loop

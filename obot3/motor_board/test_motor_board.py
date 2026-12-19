@@ -81,14 +81,16 @@ def show_driver(b):
         time.sleep(0.3)
 
 
-def test_starts(b, path, starts=12):
+def test_starts(path, starts=12):
     """One start after the other: the gate driver has to come up every time."""
     good = 0
+    b = Board(path)
     for n in range(starts):
         try:
             b.text("reset")
         except Exception:  # it is gone before it answers
             pass
+        b = None        # closes the device, for the next one to have its number
         time.sleep(1.5)
         b = Board(path)
         if b.wait_for_run(6) is not None and b.integer("error") == 0:
@@ -229,7 +231,8 @@ def main():
     finally:
         b.send(motor.ModeDesired.Open)
     if kind == "motor":
-        test_starts(b, path)
+        b = None
+        test_starts(path)
     if failures:
         sys.exit(f"motor board: {len(failures)} failures")
     print("motor board: ok")

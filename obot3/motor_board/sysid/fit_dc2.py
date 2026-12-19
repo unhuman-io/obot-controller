@@ -5,7 +5,7 @@ from fit_dc import load, A
 def fit(ws, knots, fixR=None, verbose=True):
     D=[]
     for w in ws:
-        n,raw=load(w); m=np.array([x.mean(0) for x in raw]); g=2/3.; i=m[:,3]; big=abs(i)>2.5; ph=m[big][:,:3]/i[big][:,None]
+        n,raw,g=load(w); m=np.array([x.mean(0) for x in raw]); i=m[:,3]; big=abs(i)>2.5; ph=m[big][:,:3]/i[big][:,None]
         t=min(np.linspace(0,2*np.pi,7201),key=lambda t:np.sum((ph-ph.mean(1)[:,None]-np.cos(t+A))**2)); D.append((i,g*m[:,5],g*m[:,6],m[:,7],np.cos(t+A),np.sin(t+A),w))
     k=np.r_[0,knots]
     def err(i,y): return np.sign(i)*np.interp(abs(i),k,np.r_[0,y])

@@ -54,10 +54,12 @@ template <MotorControllerParam param, float dt>
 class VelocityController {
  public:
     constexpr VelocityController() = default;
-    void init(float motor_position) {
+    // The filters begin at the speed of now, and not at the one at which this controller was left
+    void init(float motor_position, float motor_velocity = 0) {
         controller_.init(0);    // can only switch into this mode at zero velocity without glitch
         last_motor_position_ = motor_position;
-        notch_.init(velocity_filter_.get_value());
+        velocity_filter_.init(motor_velocity);
+        notch_.init(motor_velocity);
     }
     float step(const obot::MotorCommand& command, float motor_position) {
         const float difference = param.rollover == 0 ? motor_position - last_motor_position_ : wrap1_diff(motor_position, last_motor_position_, param.rollover);
@@ -183,7 +185,7 @@ struct MotorControllerPolicy {
         if (command.mode_desired != mode) {
             switch (command.mode_desired) {
                 case obot::POSITION: position_controller.init(motor_position); break;
-                case obot::VELOCITY: velocity_controller.init(motor_position); break;
+                case obot::VELOCITY: velocity_controller.init(motor_position, s.fast_loop.measured.motor_velocity); break;
                 case obot::TORQUE: torque_controller.init(torque); break;
                 case obot::IMPEDANCE: impedance_controller.init(motor_position, torque); break;
             }

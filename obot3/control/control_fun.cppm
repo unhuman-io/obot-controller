@@ -121,7 +121,7 @@ class NotchFilter {
         param_ = param;
         // tan of half the angle per step, by its series: 1e-5 off at a tenth of the rate
         const float x = std::numbers::pi_v<float> * param.frequency_hz * dt, x2 = x * x;
-        on_ = x > 0 && x < .5f && param.damping > 0;
+        on_ = x > 0 && x < .5f && param.damping > 0 && param.zero_damping >= 0;
         if (!on_) return;
         const float k = x * (1 + x2 * (1.f / 3 + x2 * (2.f / 15 + x2 * (17.f / 315)))), k2 = k * k;
         const float scale = 1 / (1 + 2 * param.damping * k + k2);
@@ -228,9 +228,9 @@ class PIDController {
         float velocity_measured = velocity_filter_.update((measured - measured_last_) / dt_);
         float error_dot = proxy_velocity_desired - velocity_measured;
         measured_last_ = measured;
-        ki_sum_ = fsat(ki_sum_ + ki_ * dt_ * error, ki_limit_);
+        ki_sum_ = fsat(ki_sum_ + ki_ * dt_ * error, ki_limit_ < output_limit_ ? ki_limit_ : output_limit_);
         float filtered_out = output_filter_.update(kp_ * error + ki_sum_ + kd_ * error_dot);
-        return fsat(filtered_out, command_max_);
+        return fsat(filtered_out, command_max_ < output_limit_ ? command_max_ : output_limit_);
     }
 
     constexpr void set_velocity_filter_frequency(float frequency_hz) { velocity_filter_.set_frequency(dt_, frequency_hz); }
@@ -239,6 +239,7 @@ class PIDController {
     constexpr float get_output_filter_frequency() const { return output_filter_.get_frequency(dt_); }
 
     float kp_, kd_, ki_, ki_limit_, command_max_;   // in use: can be tuned while it runs
+    float output_limit_ = control_infinity;         // what may be had of it at the moment, for the integral too
  private:
     float ki_sum_ = 0;
     SecondOrderLowPassFilter velocity_filter_;

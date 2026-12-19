@@ -159,6 +159,12 @@ int main() {
         w.probe_request = true;
         CHECK(run(.2f) > 2, "in a probe");
         CHECK(run(.1f, false) == 0 && w.result == Winding::STOPPED && w.probes == 4, "stopped: %d", w.result);
+        // asked for with the motor off: not kept for later
+        w.result = Winding::NONE;
+        w.probe_request = true;
+        run(.1f, false);
+        CHECK(!w.probe_request && w.result == Winding::STOPPED, "a request with the motor off: %d", w.result);
+        CHECK(run(1) == 0, "and no probe then");
         // pushed in the middle of one
         w.probe_request = true;
         run(.2f);
@@ -182,6 +188,44 @@ int main() {
         const float before = w.temperature;
         run(1);
         CHECK(w.result == Winding::IMPLAUSIBLE && std::fabs(w.temperature - before) < 1, "implausible: %d", w.result);
+    }
+    // while something is recorded: none by itself, but one that is asked for
+    {
+        Winding w;
+        Motor m;
+        float i_d = 0;
+        bool automatic = false;
+        const auto run = [&](float seconds) {
+            float largest = 0;
+            for (int i = 0; i < seconds / dt; i++) {
+                WindingInput in = m.measure(i_d);
+                in.automatic = automatic;
+                i_d = w.update(in);
+                largest = std::fmax(largest, i_d);
+            }
+            return largest;
+        };
+        CHECK(run(5) == 0 && w.probes == 0, "none by itself");
+        w.probe_request = true;
+        run(1);
+        CHECK(w.probes == 1, "one that is asked for");
+        automatic = true;
+        run(59.8f);
+        CHECK(i_d > 2, "in the next one: %g", i_d);
+        automatic = false;
+        run(2 * dt);
+        CHECK(i_d == 0 && w.result == Winding::STOPPED && w.probes == 1, "which ends: %g A, %d", i_d, w.result);
+    }
+    // calibrated in the middle of the model's sums: nothing of the time before comes on top
+    {
+        Winding w;
+        w.probe_period = 0;
+        Motor m;
+        probe(w, m);
+        for (int i = 0; i < 995; i++) w.update({.i_q = 100, .controlled = true});
+        CHECK(w.calibrate(25) && w.temperature == 25, "calibrated");
+        for (int i = 0; i < 1000; i++) w.update({.controlled = true});
+        CHECK(std::fabs(w.temperature - 25) < .01f, "and it stays: %g", static_cast<double>(w.temperature));
     }
     // the current's limit goes down with the temperature, and to 0 for one that is none
     {

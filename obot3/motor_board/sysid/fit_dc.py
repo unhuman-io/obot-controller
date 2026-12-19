@@ -5,10 +5,10 @@ K="i_a i_b i_c i_d i_q v_d v_q vbus".split()
 SH={"tanh":lambda x:np.tanh(x),"atan":lambda x:2/np.pi*np.arctan(np.pi/2*x),"x/(1+|x|)":lambda x:x/(1+abs(x)),"clip":lambda x:np.clip(x,-1,1),"x/sqrt(1+x2)":lambda x:x/np.sqrt(1+x*x)}
 A=np.array([0,1,-1])*2*np.pi/3
 def load(w):
-    d=np.load("data/dc_%s.npz"%w); n=[k for k in d.files if "/" in k]; return n,[d[k].astype(float) for k in n]
+    d=np.load("data/dc_%s.npz"%w); n=[k for k in d.files if "/" in k]; g=1 if "phase_volts" in d.files else 2/3.; return n,[d[k].astype(float) for k in n],g
 if __name__=="__main__":
     for w in ("right","left"):
-        n,raw=load(w); m=np.array([x.mean(0) for x in raw]); se=np.array([x[:,5].std()/np.sqrt(len(x)) for x in raw]); g=2/3.
+        n,raw,g=load(w); m=np.array([x.mean(0) for x in raw]); se=np.array([x[:,5].std()/np.sqrt(len(x)) for x in raw])
         i=m[:,3]; vd,vq,vb=g*m[:,5],g*m[:,6],m[:,7]
         # the angle of the d axis: phase currents against i_d
         big=abs(i)>2.5; ph=m[big][:,:3]/i[big][:,None]; best=min(np.linspace(0,2*np.pi,7201),key=lambda t:np.sum((ph-ph.mean(1)[:,None]-np.cos(t+A))**2)); c,s=np.cos(best+A),np.sin(best+A)

@@ -459,7 +459,7 @@ struct BoardPWM {
                                           hrtim_output_mask(phase_c, false, true);
 
     void update(const FOCStatus& foc, const BoardMeasurement& measured) {
-        if (recorder.running()) board_signals_update(foc, measured);
+        if (recorder.active()) board_signals_update(foc, measured);
         const FOCMode wanted = gate_driver_ready ? foc.mode : FOCMode::OPEN;
         if (wanted != mode) set_mode(wanted);
         // none in the period in which the outputs begin
@@ -470,6 +470,7 @@ struct BoardPWM {
     }
 
     void set_mode(FOCMode new_mode) {
+        const bool was_pwm = mode != FOCMode::OPEN && mode != FOCMode::BRAKE;
         switch (new_mode) {
             case FOCMode::OPEN:
                 hrtim_output_disable(high_sides | low_sides);
@@ -484,6 +485,7 @@ struct BoardPWM {
                 hrtim_update_enable();
                 break;
             default:    // pwm
+                if (was_pwm) break;             // the outputs are on already
                 hrtim_update_disable();
                 for (HRTIMTimer timer : {phase_a, phase_b, phase_c}) {
                     hrtim_output1_events(timer, HRTIMEvent::CMP1, HRTIMEvent::NONE);

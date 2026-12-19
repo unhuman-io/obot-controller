@@ -210,6 +210,38 @@ int main() {
         for (int i = 0; i < 16; i++) other_out = other.step(command, other_position += .01f * main_dt);
         CHECK(std::fabs(out) < .9f * std::fabs(other_out) && controller.get_velocity_filter_frequency() > 99, "a slower velocity filter: %g, %g", out, other_out);
     }
+    // held at less current than it may have: the integral waits there, and the other way is free at once
+    {
+        PIDController pid(main_dt, {.kp = 4, .ki = 100, .ki_limit = 9, .command_max = 10});
+        pid.output_limit_ = 3;
+        pid.init(0);
+        float out = 0;
+        for (int i = 0; i < 10000; i++) out = pid.step(.5f, 0, 0);
+        CHECK(out == 3, "limited: %g", out);
+        out = pid.step(-.1f, 0, 0);
+        CHECK(out < 3 && out > 2, "and it leaves the limit at once: %g", out);
+        pid.output_limit_ = control_infinity;
+        for (int i = 0; i < 10000; i++) out = pid.step(.5f, 0, 0);
+        CHECK(out == 10, "without it: %g", out);
+    }
+    // left at 20 rad/s and entered again at rest: with nothing of that speed in it
+    {
+        VelocityController<controller_param, main_dt> controller;
+        controller.set_velocity_filter_frequency(100);
+        obot::MotorCommand command{};
+        command.velocity_desired = 20;
+        float position = 0, worst = 0;
+        controller.init(0);
+        for (int i = 0; i < 1000; i++) controller.step(command, position += 20 * main_dt);
+        controller.init(position, 0);
+        command.velocity_desired = 0;
+        for (int i = 0; i < 100; i++) worst = std::fmax(worst, std::fabs(controller.step(command, position)));
+        CHECK(worst < .01f, "velocity controller entered again at rest: %g A", worst);
+    }
+    {
+        NotchFilter notch(main_dt, {.frequency_hz = 190, .zero_damping = -.1f, .damping = .5f});
+        CHECK(notch.update(7) == 7, "no notch with zeros on the wrong side");
+    }
     CHECK(std::fabs(filtered - (1 - std::exp(-1.f))) < .03f, "first order filter after one time constant %g", filtered);
     RateLimiter limiter(.1f);
     limiter.step(1);

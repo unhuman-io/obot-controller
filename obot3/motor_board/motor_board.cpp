@@ -57,7 +57,9 @@ float winding_update(const FastLoopStatus& s, const obot::MotorCommand& command)
                            .velocity = s.measured.motor_velocity,
                            .velocity_desired = command.velocity_desired,
                            .bus_voltage = s.measured.vbus,
-                           .controlled = (command.mode_desired == obot::VELOCITY || command.mode_desired == obot::POSITION) && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault});
+                           .controlled = (command.mode_desired == obot::VELOCITY || command.mode_desired == obot::POSITION) && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault &&
+                                         !(recorder.active() && excitation.config.axis != Excitation::NONE),    // not on top of a test signal
+                           .automatic = !recorder.active()});
 }
 
 struct BoardSensorStatus {
@@ -74,23 +76,32 @@ struct BoardSensorPolicy {
     volatile uint32_t count = 0;
 };
 
-volatile bool calibration_busy = false;     // the flash is: the motor stays off
+volatile bool calibration_busy = false;     // the flash is: the motor stays off, and the supervisor where it is
 
 struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand> {
     using Controllers = MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand>;
     template <typename Status>
     typename Status::ExpectedCommand update(const Status& s) {
-        uint32_t count;
-        obot::MotorCommand host = HostCommand::latest.read(count);
-        if (calibration_busy) host.mode_desired = obot::OPEN;
-        SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
-        SupervisedCommand::count = count;
+        if (calibration_busy) {
+            // The supervisor stands still: an alignment would come to its end without a
+            // current, and a command that clears the faults would be lost
+            SupervisedCommand::command.mode_desired = obot::OPEN;
+        } else {
+            uint32_t count;
+            const obot::MotorCommand host = HostCommand::latest.read(count);
+            SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
+            SupervisedCommand::count = count;
+        }
+        // The controllers know what is left of the current, so that the velocity's integral doesn't go on beyond it
+        const float current_limit = board_config.winding.current_limit != 0 ? winding.current_limit(board_temperature) : control_infinity;
+        Controllers::velocity_controller.pid().output_limit_ = current_limit;
         auto foc = Controllers::update(s);
         if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
         // whatever it comes from: a controller, the host's torque or its current
-        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, winding.current_limit(board_temperature));
+        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, current_limit);
 
         obot::MotorStatusRegular out = status.read();
+        out.iq_desired = foc.foc.i_q;
         out.flags.error = supervisor.error();
         if (supervisor.fault) out.flags.mode = obot::FAULT;
         out.joint_velocity = out.motor_velocity;
@@ -268,6 +279,7 @@ SupervisorInput supervisor_input() {
 }
 
 volatile float v3v3 = 3.3f;
+volatile float vbus_lowest = 0;             // V, of the single readings since the gate driver's start began
 
 // The bus voltage, and the zero of the current sensors: quickly while there
 // is no voltage on the motor, and slowly for as long as it runs. With the
@@ -280,6 +292,7 @@ void main_loop_sense() {
     static bool started, bias_started;
     const float vbus = adc_read<1>() * (v3v3 / 4096 / divider);
     s.vbus = started ? s.vbus + vbus_alpha * (vbus - s.vbus) : vbus;
+    if (vbus < vbus_lowest) vbus_lowest = vbus;
     started = true;
     // Without its supply or its enable the gate driver's amplifiers are at 0 V, which is 82 A
     // on a wheel: nothing to learn from, and after it the zero is measured anew
@@ -652,7 +665,10 @@ void text_request(const char* request, TextOut& out) {
     } else if (std::strncmp(request, "resistance_at=", 14) == 0) {
         float at = 0;
         const bool number = text_to_float(request + 14, at);
-        if (number && at > -40 && at < 150 && has_winding && winding.calibrate(at)) {
+        NVIC_DisableIRQ(HRTIM1_Master_IRQn);                // the main loop's, which goes on with the estimate
+        const bool calibrated = number && at > -40 && at < 150 && has_winding && winding.calibrate(at);
+        NVIC_EnableIRQ(HRTIM1_Master_IRQn);
+        if (calibrated) {
             calibration_data.resistance = winding.resistance_25;
             calibration_data.valid |= MotorCalibration::RESISTANCE;
             out.put("ok");
@@ -776,6 +792,7 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
         }
         if (!gate_driver_ready && !gate_driver_failed && good >= 10) {
             supervisor.driver_clear_request = false;
+            vbus_lowest = vbus;
             GateDriverIO::enable(true);
             co_await sched.async_delay_us(10'000);      // its wake up
             // One try. When the settings were not taken something is wrong, which is to be
@@ -785,6 +802,12 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             // their zero in the mode for one direction
             gate_driver_errors = gate_driver_configure();
             co_await sched.async_delay_us(2'000);
+            if (vbus_lowest < board_config.supervisor.bus_voltage_min) {
+                // Its supply went away meanwhile, which is no failure of its: it starts when that is back
+                drv8323::disable<GateDriverIO>();
+                good = 0;
+                continue;
+            }
             if (amplifiers_at_zero() && (gate_driver_errors == 0 || !board_config.gate_driver_answers)) {
                 gate_driver_ready = true;
             } else {

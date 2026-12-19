@@ -42,7 +42,7 @@ def take(name, command, channels, samples, settle=.6, **k):
         data["%s/%s" % (name, n)] = np.array(v, dtype=np.int32 if isinstance(v[0], int) else np.float32)
     print("%-16s read in %.2f s" % (name, time.time() - t), flush=True)
 try:
-    text("host_timeout=0.5"); send(motor.ModeDesired.ClearFaults); time.sleep(.1); errors()
+    text("host_timeout=0.5"); text("probe_period=0"); send(motor.ModeDesired.ClearFaults); time.sleep(.1); errors()
     if "noise" in sets:
         take("noise/open", (OPEN,), ["i_a", "i_b", "i_c", "encoder"], 4096)
         for v in (0, 3):
@@ -67,7 +67,7 @@ try:
             while not r.done(): time.sleep(.05); send(OPEN)
             for n, x in r.data().items(): data["coast/%g/%s" % (v, n)] = np.array(x)
 finally:
-    send(OPEN); text("record=0"); text("host_timeout=0.2")
+    send(OPEN); text("record=0"); text("host_timeout=0.2"); text("probe_period=60")
     data["cpr"] = np.array(1 << 24)
     data["phase_volts"] = np.array(1)           # v_d, v_q are peak volts of a phase. Recordings without this have 3/2 of them
     for n in ("t_exec_fastloop_max", "t_exec_mainloop_max", "mcrc_cnt", "vbus", "Tmicro", "ikp", "iki", "vvel_filter", "voutput_filter", "name"): print(n, text(n).strip("\0\n"), end="  ")

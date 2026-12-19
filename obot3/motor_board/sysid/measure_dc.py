@@ -39,9 +39,10 @@ def level(name, current, samples=1000, decimation=7, lead=10000):      # 0.2 s t
     if abs(position - start) > .15: raise RuntimeError("it moves")
     print("%-12s i_d %7.3f v_d %7.4f v_q %7.4f  ia %6.2f ib %6.2f ic %6.2f  vbus %.2f position %.4f" % ((name,) + tuple(m[:, channels.index(k)].mean() for k in ("i_d", "v_d", "v_q", "i_a", "i_b", "i_c", "vbus")) + (position,)), flush=True)
 try:
-    text("host_timeout=0.5"); send(motor.ModeDesired.ClearFaults); time.sleep(.1); hold(.5)
+    text("host_timeout=0.5"); text("probe_period=0"); send(motor.ModeDesired.ClearFaults); time.sleep(.1); hold(.5)
     for n, current in enumerate((0, .1, .25, .5, .75, 1, 1.5, 2, 3, 4, 5, 0, -.1, -.25, -.5, -.75, -1, -1.5, -2, -3, -4, -5, 0, 2, 4)): level("%02d/%g" % (n, current), current)
 finally:
-    send(OPEN); text("record=0"); text("host_timeout=0.2")
+    send(OPEN); text("record=0"); text("host_timeout=0.2"); text("probe_period=60")
+    data["phase_volts"] = np.array(1)           # v_d, v_q are peak volts of a phase. Recordings without this have 3/2 of them
     data["position"] = np.array([float(text("motor_position").strip("\0\n"))]); data["tmicro"] = np.array([float(text("Tmicro").strip("\0\n"))])
     np.savez_compressed(out, **data); print("error", text("error").strip("\0\n"), "electrical position", text("electrical_zero").strip("\0\n"), text("menc").strip("\0\n"))

@@ -55,6 +55,7 @@ struct Recorder {
         if (state == WAITING) state = RUNNING;
     }
     bool running() const { return state == RUNNING; }
+    bool active() const { return state == RUNNING || state == WAITING; }      // the channels have to be up to date for the trigger too
 
     // The loop's, with the channels up to date
     void step() {

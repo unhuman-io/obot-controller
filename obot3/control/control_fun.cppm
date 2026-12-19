@@ -121,7 +121,7 @@ class NotchFilter {
         param_ = param;
         // tan of half the angle per step, by its series: 1e-5 off at a tenth of the rate
         const float x = std::numbers::pi_v<float> * param.frequency_hz * dt, x2 = x * x;
-        on_ = x > 0 && x < .5f && param.damping > 0;
+        on_ = x > 0 && x < .5f && param.damping > 0 && param.zero_damping >= 0;
         if (!on_) return;
         const float k = x * (1 + x2 * (1.f / 3 + x2 * (2.f / 15 + x2 * (17.f / 315)))), k2 = k * k;
         const float scale = 1 / (1 + 2 * param.damping * k + k2);

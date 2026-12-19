@@ -76,6 +76,14 @@ int main() {
     for (counter = 0; counter < Recorder::words + 100; counter++) recorder.step();
     CHECK(recorder.buffer[0] == 0 && recorder.buffer[Recorder::words - 1] == Recorder::words - 1 && recorder.count == Recorder::words);
 
+    // waiting for its trigger it is active, so that the first sample is one of then
+    c.on_trigger = 1;
+    CHECK(recorder.start(all) && recorder.active() && !recorder.running());
+    recorder.trigger();
+    CHECK(recorder.active() && recorder.running());
+    recorder.stop();
+    CHECK(!recorder.active());
+
     // the pseudo random bits: as many of one as of the other, and no repetition before their end
     Excitation e;
     e.config = {.axis = Excitation::I_Q, .hold = 1, .amplitude = 2, .offset = 1};

@@ -210,6 +210,24 @@ int main() {
         for (int i = 0; i < 16; i++) other_out = other.step(command, other_position += .01f * main_dt);
         CHECK(std::fabs(out) < .9f * std::fabs(other_out) && controller.get_velocity_filter_frequency() > 99, "a slower velocity filter: %g, %g", out, other_out);
     }
+    // left at 20 rad/s and entered again at rest: with nothing of that speed in it
+    {
+        VelocityController<controller_param, main_dt> controller;
+        controller.set_velocity_filter_frequency(100);
+        obot::MotorCommand command{};
+        command.velocity_desired = 20;
+        float position = 0, worst = 0;
+        controller.init(0);
+        for (int i = 0; i < 1000; i++) controller.step(command, position += 20 * main_dt);
+        controller.init(position, 0);
+        command.velocity_desired = 0;
+        for (int i = 0; i < 100; i++) worst = std::fmax(worst, std::fabs(controller.step(command, position)));
+        CHECK(worst < .01f, "velocity controller entered again at rest: %g A", worst);
+    }
+    {
+        NotchFilter notch(main_dt, {.frequency_hz = 190, .zero_damping = -.1f, .damping = .5f});
+        CHECK(notch.update(7) == 7, "no notch with zeros on the wrong side");
+    }
     CHECK(std::fabs(filtered - (1 - std::exp(-1.f))) < .03f, "first order filter after one time constant %g", filtered);
     RateLimiter limiter(.1f);
     limiter.step(1);

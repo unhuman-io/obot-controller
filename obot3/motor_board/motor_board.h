@@ -440,7 +440,7 @@ struct BoardPWM {
                                           hrtim_output_mask(phase_c, false, true);
 
     void update(const FOCStatus& foc, const BoardMeasurement& measured) {
-        if (recorder.running()) board_signals_update(foc, measured);
+        if (recorder.active()) board_signals_update(foc, measured);
         const FOCMode wanted = gate_driver_ready ? foc.mode : FOCMode::OPEN;
         if (wanted != mode) set_mode(wanted);
         const float v_to_pwm = period / (measured.vbus > 7 ? measured.vbus : 7);

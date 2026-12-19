@@ -47,6 +47,8 @@ class Recorder:
 
     def start(self, channels, samples, decimation=1, lead=0, test=None, shape="prbs", hold=1, offset=0.0, on_alignment=False):
         """test: (axis, amplitude). lead: pwm periods with the test signal before the first sample."""
+        if len(channels) > 8:                   # config has room for 8, and the state is behind it
+            raise ValueError("8 channels at the most")
         self.channels = [(c, *self.signals[c]) if isinstance(c, str) else c for c in channels]
         self.samples, self.decimation = samples, decimation
         self.text("record=0")

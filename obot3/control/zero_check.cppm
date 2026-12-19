@@ -24,6 +24,7 @@ struct ZeroCheckParam {
     DeadbandParam deadband{};
     float velocity_min = .5f;               // rad/s of the shaft: nothing is learned below it
     float amount = 12;                      // rad^2/s of speed squared times time for a result: 3 s at 2 rad/s
+    float time = 3;                         // s at the least, for the noise
 };
 
 struct ZeroCheckInput {
@@ -49,7 +50,8 @@ class ZeroCheck {
         sum_d_ += w * (in.v_d - in.resistance * in.i_d - reactance * in.i_q - in.bus_voltage * lost.d);
         sum_q_ += w * (in.v_q - in.resistance * in.i_q + reactance * in.i_d - in.bus_voltage * lost.q);
         sum_w_ += w * w;
-        if (sum_w_ * dt < param.amount) return;
+        n_ = n_ + 1;
+        if (sum_w_ * dt < param.amount || n_ * dt < param.time) return;
         error = std::atan2(-sum_d_, sum_q_) * (180 / 3.14159265f);
         back_emf = std::sqrt(sum_d_ * sum_d_ + sum_q_ * sum_q_) / sum_w_;
         results = results + 1;
@@ -69,7 +71,11 @@ class ZeroCheck {
 
  private:
     static constexpr float velocity_alpha = 2 * 3.14159f * 20 * dt;
-    void restart() { sum_d_ = sum_q_ = sum_w_ = 0; }
+    void restart() {
+        sum_d_ = sum_q_ = sum_w_ = 0;
+        n_ = 0;
+    }
+    uint32_t n_ = 0;
     float velocity_ = 0, sum_d_ = 0, sum_q_ = 0, sum_w_ = 0;
 };
 }

@@ -60,8 +60,9 @@ class Board:
 
 def show_board(b):
     b.show("vbus", "3v3", "Tmicro", "phase", "error", "drv_errors", "drv_ready", "drv_fault")
+    b.show("fault_phase", "fault_time")
     b.show("ia", "ib", "ic", "ia_bias", "ib_bias", "ic_bias", "id", "iq")
-    b.show("menc", "electrical_zero_pos", "zero_known", "alignments", "encoder_ok")
+    b.show("menc", "electrical_zero", "zero_known", "alignments", "encoder_ok")
     b.show("t_exec_fastloop", "t_exec_fastloop_max", "t_period_fastloop", "t_exec_mainloop", "t_exec_mainloop_max")
 
 
@@ -97,7 +98,7 @@ def test_motor(b):
     # the electrical zero is found at the same place again
     b.send(motor.ModeDesired.Open)
     time.sleep(1)
-    b.motor["cal_electrical_zero"] = b.text("electrical_zero_pos")
+    b.motor["cal_electrical_zero"] = b.text("electrical_zero")
     b.text("align")
     time.sleep(2.5)
     check("a second alignment", b.integer("alignments") == 2, b.text("alignments"))

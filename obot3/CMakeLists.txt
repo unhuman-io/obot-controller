@@ -71,26 +71,52 @@ endfunction()
 # The .bin is loaded at 0x08000000 with dfu-util.
 add_obot3_target(obot3_usb_board device_stm32g474 usb_board usb_board/usb_board.cpp)
 target_sources(obot3_usb_board.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
-    usb/usb_device.cppm)
+    usb/usb_control.cppm usb/usb_device.cppm)
 add_calibration(obot3_usb_board.elf)
 target_compile_definitions(obot3_usb_board.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
 add_custom_command(TARGET obot3_usb_board.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_usb_board.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_board.bin)
 
+# The USB bootloader of the motor boards, the first 8K of the flash: bootloader/usb_bootloader.cpp
+add_executable(obot3_usb_bootloader.elf bootloader/usb_bootloader.cpp)
+target_link_libraries(obot3_usb_bootloader.elf PRIVATE device_stm32g474)
+target_include_directories(obot3_usb_bootloader.elf PRIVATE . bootloader)
+target_sources(obot3_usb_bootloader.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
+    usb/usb_control.cppm usb/usb_dfu.cppm)
+target_compile_definitions(obot3_usb_bootloader.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
+target_compile_options(obot3_usb_bootloader.elf PRIVATE -Os)
+target_link_options(obot3_usb_bootloader.elf PRIVATE -nostartfiles -Wl,--defsym=BOOTLOADER=1
+    "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_bootloader.map")
+add_custom_command(TARGET obot3_usb_bootloader.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:obot3_usb_bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_bootloader.bin
+    # the same, filled up to where the application starts
+    COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF --pad-to 0x08002000 $<TARGET_FILE:obot3_usb_bootloader.elf> ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_bootloader_8k.bin)
+
+# An application behind that bootloader. Two files to load:
+#   <name>.bin          at 0x08002000, through the bootloader
+#   <name>_full.bin     at 0x08000000, with the bootloader in front: through ST's, for a board's first time
+function(add_usb_bootloader name)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/${name})
+    target_link_options(${name}.elf PRIVATE -Wl,--defsym=CUSTOM_BOOTLOADER=1)
+    target_compile_definitions(${name}.elf PRIVATE BEHIND_BOOTLOADER=1)
+    add_dependencies(${name}.elf obot3_usb_bootloader.elf)
+    add_custom_command(TARGET ${name}.elf POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}.elf> ${out}.bin
+        COMMAND ${CMAKE_COMMAND} -E cat ${CMAKE_CURRENT_BINARY_DIR}/obot3_usb_bootloader_8k.bin ${out}.bin > ${out}_full.bin)
+endfunction()
+
 # The obot_g474 motor board with a motor, on USB, see motor_board/motor_board.cpp:
 #   obot3_wheel_left, obot3_wheel_right     the robot's wheels
 #   obot3_motor_enc                         the motor of the test rack
 #   obot3_motor_9                           the iC-PZ of the test rack
-# The .bin is loaded at 0x08000000 with dfu-util.
 function(add_motor_board name config)
     add_obot3_target(${name} device_stm32g474 motor_board/${config} motor_board/motor_board.cpp)
     target_include_directories(${name}.elf PRIVATE motor_board)
     target_sources(${name}.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
-        usb/usb_device.cppm encoder/ichaus.cppm control/supervisor.cppm)
+        usb/usb_control.cppm usb/usb_device.cppm encoder/ichaus.cppm control/supervisor.cppm control/winding.cppm)
     add_calibration(${name}.elf)
     target_compile_definitions(${name}.elf PRIVATE ${OBOT3_VERSION_DEFINITIONS})
-    add_custom_command(TARGET ${name}.elf POST_BUILD
-        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}.elf> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+    add_usb_bootloader(${name})
 endfunction()
 add_motor_board(obot3_wheel_left wheel_left)
 add_motor_board(obot3_wheel_right wheel_right)

@@ -37,6 +37,21 @@ constexpr T wrap1(T value, T rollover) {
     return value;
 }
 
+// An angle of the motor's shaft in turns as an unsigned 0.32 fixed point
+// number (UQ0.32: 2^32 is one turn) from an encoder's counts and back. Whole
+// turns drop out.
+constexpr uint32_t turn_from_counts(int32_t counts, int32_t cpr) {
+    const int64_t in_turn = (static_cast<int64_t>(counts) % cpr + cpr) % cpr;
+    return static_cast<uint32_t>(((static_cast<uint64_t>(in_turn) << 32) + cpr / 2) / cpr);
+}
+constexpr int32_t counts_from_turn(uint32_t turn, int32_t cpr) {
+    return static_cast<int32_t>((static_cast<uint64_t>(turn) * cpr + 0x80000000u) >> 32) % cpr;
+}
+static_assert(turn_from_counts(-1, 1 << 24) == 0xFFFFFF00 && turn_from_counts((1 << 24) + 1, 1 << 24) == 0x100 &&
+              turn_from_counts(512, 2048) == 0x40000000 && turn_from_counts(1, 3) == 0x55555555);
+static_assert(counts_from_turn(0xFFFFFF00, 1 << 24) == (1 << 24) - 1 && counts_from_turn(0xFFFFFFFF, 1 << 24) == 0 &&
+              counts_from_turn(0x40000000, 2048) == 512 && counts_from_turn(0x55555555, 3) == 1);
+
 // value - value2 across the rollover
 template <class T>
 constexpr T wrap1_diff(T value, T value2, T rollover) {
@@ -91,6 +106,47 @@ class SecondOrderLowPassFilter {
 
  private:
     FirstOrderLowPassFilter low_pass_1_, low_pass_2_;
+};
+
+// Takes a resonance out of a loop: the gain is zero_damping / damping at the
+// frequency and 1 far from it. damping is the width, and what it costs in
+// phase below. frequency_hz 0: no filter.
+struct NotchParam {
+    float frequency_hz = 0, zero_damping = 0, damping = 0;
+};
+class NotchFilter {
+ public:
+    constexpr NotchFilter(float dt, const NotchParam& param = {}) { set(dt, param); }
+    constexpr void set(float dt, const NotchParam& param) {
+        param_ = param;
+        // tan of half the angle per step, by its series: 1e-5 off at a tenth of the rate
+        const float x = std::numbers::pi_v<float> * param.frequency_hz * dt, x2 = x * x;
+        on_ = x > 0 && x < .5f && param.damping > 0 && param.zero_damping >= 0;
+        if (!on_) return;
+        const float k = x * (1 + x2 * (1.f / 3 + x2 * (2.f / 15 + x2 * (17.f / 315)))), k2 = k * k;
+        const float scale = 1 / (1 + 2 * param.damping * k + k2);
+        b0_ = (1 + 2 * param.zero_damping * k + k2) * scale;
+        b2_ = (1 - 2 * param.zero_damping * k + k2) * scale;
+        a1_ = 2 * (k2 - 1) * scale;     // b1 too
+        a2_ = (1 - 2 * param.damping * k + k2) * scale;
+    }
+    constexpr void init(float value) {
+        s1_ = value * (1 - b0_);
+        s2_ = value * (b2_ - a2_);
+    }
+    constexpr float update(float value) {
+        if (!on_) return value;
+        const float out = b0_ * value + s1_;
+        s1_ = a1_ * (value - out) + s2_;
+        s2_ = b2_ * value - a2_ * out;
+        return out;
+    }
+    constexpr const NotchParam& param() const { return param_; }
+
+ private:
+    NotchParam param_{};
+    bool on_ = false;
+    float b0_ = 1, b2_ = 0, a1_ = 0, a2_ = 0, s1_ = 0, s2_ = 0;
 };
 
 // limit per step, 0: no limit
@@ -172,9 +228,9 @@ class PIDController {
         float velocity_measured = velocity_filter_.update((measured - measured_last_) / dt_);
         float error_dot = proxy_velocity_desired - velocity_measured;
         measured_last_ = measured;
-        ki_sum_ = fsat(ki_sum_ + ki_ * dt_ * error, ki_limit_);
+        ki_sum_ = fsat(ki_sum_ + ki_ * dt_ * error, ki_limit_ < output_limit_ ? ki_limit_ : output_limit_);
         float filtered_out = output_filter_.update(kp_ * error + ki_sum_ + kd_ * error_dot);
-        return fsat(filtered_out, command_max_);
+        return fsat(filtered_out, command_max_ < output_limit_ ? command_max_ : output_limit_);
     }
 
     constexpr void set_velocity_filter_frequency(float frequency_hz) { velocity_filter_.set_frequency(dt_, frequency_hz); }
@@ -183,6 +239,7 @@ class PIDController {
     constexpr float get_output_filter_frequency() const { return output_filter_.get_frequency(dt_); }
 
     float kp_, kd_, ki_, ki_limit_, command_max_;   // in use: can be tuned while it runs
+    float output_limit_ = control_infinity;         // what may be had of it at the moment, for the integral too
  private:
     float ki_sum_ = 0;
     SecondOrderLowPassFilter velocity_filter_;

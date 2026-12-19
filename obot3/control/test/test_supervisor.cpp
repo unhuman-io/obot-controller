@@ -64,6 +64,8 @@ int main() {
         r.run(.05f);
         CHECK(r.mode() == obot::VOLTAGE && r.out.voltage.voltage_desired == 0 && !r.supervisor.error().fault);
         r.run(.1f);
+        CHECK(r.mode() == obot::PHASE_LOCK && r.out.current_desired > 4 && r.out.current_desired < 5);      // on its ramp
+        r.run(.01f);
         CHECK(r.mode() == obot::PHASE_LOCK && r.out.current_desired == 5 && !r.supervisor.aligned);
         r.run(.2f);
         CHECK(r.supervisor.aligned && r.mode() == obot::VELOCITY && r.out.velocity_desired == 3 && r.supervisor.error().all == 0);
@@ -98,6 +100,7 @@ int main() {
         {"driver", [](SupervisorInput& in, bool on) { in.driver_fault = on; }, ERROR_MASK_DRIVER_FAULT},
         {"driver off", [](SupervisorInput& in, bool on) { in.driver_ready = !on; }, ERROR_MASK_DRIVER_NOT_ENABLED},
         {"encoder", [](SupervisorInput& in, bool on) { in.encoder_fault = on; }, ERROR_MASK_MOTOR_ENCODER},
+        {"overcurrent", [](SupervisorInput& in, bool on) { in.overcurrent = on; }, ERROR_MASK_MOTOR_OVERCURRENT},
     };
     for (const auto& f : faults) {
         Rig r;
@@ -108,6 +111,7 @@ int main() {
         f.set(r.in, true);
         r.run(dt);
         CHECK(r.mode() == obot::OPEN && r.supervisor.error().fault && (r.supervisor.error().all & f.bit));
+        CHECK(r.supervisor.fault_phase == SupervisorPhase::RUN && r.supervisor.fault_ticks > 6000);
         f.set(r.in, false);
         r.run(1);
         CHECK(r.mode() == obot::OPEN && r.supervisor.error().fault);        // it is gone, and still the host's to clear

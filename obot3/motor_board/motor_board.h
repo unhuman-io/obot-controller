@@ -1,4 +1,5 @@
 #pragma once
+#include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -21,6 +22,9 @@ import calibration;
 import encoder.ichaus;
 import control.motor_controller;
 import control.supervisor;
+import control.winding;
+import control.clock;
+#include "board_temperature.h"
 
 // The obot_g474 motor board (motor and motor_molex, R and MR revisions): what
 // is the same for every motor on it. What is not is in the board_config.h of
@@ -56,9 +60,12 @@ struct MotorBoardConfig {
     bool has_gate_driver = true;            // false: a board without one, whose pins may be something else
     bool gate_driver_answers = true;        // false: a board whose gate driver can not be read, so its settings are not checked
     float bias_max = 5;                     // A: a current sensor whose zero is farther off than this is broken
+    float current_max = 0;                  // A, a phase above this in two readings in a row is a fault. 0: none
     FOCParam foc{};
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
+    WindingParam winding{};                 // for the motor's temperature, without a resistance there is none
+    BoardTemperatureSensor temperature_sensor = BoardTemperatureSensor::NONE;       // by the board's revision
     int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
     int8_t phase_mode = 1;                  // -1: two motor wires swapped
     float current_gain[3] = {1, 1, 1};      // what corrects the nominal gain of each current sensor
@@ -67,6 +74,7 @@ struct MotorBoardConfig {
 constexpr uint32_t pwm_frequency_hz = 50'000;
 constexpr uint32_t main_loop_frequency_hz = 10'000;
 
+#include "control/recorder.h"
 #include "encoders.h"
 #include "board_config.h"
 
@@ -83,6 +91,7 @@ constexpr auto board_rcc_init = RCCInit{
     .gpiob = RCCEnable::ENABLED,
     .gpioa = RCCEnable::ENABLED,
     .usb = RCCEnable::ENABLED,
+    .i2c1 = RCCEnable::ENABLED,
     .spi3 = RCCEnable::ENABLED,
     .crs = RCCEnable::ENABLED,
     .tim4 = RCCEnable::ENABLED,
@@ -115,15 +124,21 @@ constexpr auto board_gpio_init = []() consteval {
     alternate_pin(init.c[8], GPIOAF::AF3, "hrtim1 che1");
     alternate_pin(init.c[9], GPIOAF::AF3, "hrtim1 che2");
 
-    alternate_pin(init.a[5], GPIOAF::AF5, "spi1 clk");
-    alternate_pin(init.a[6], GPIOAF::AF5, "spi1 hido");
-    alternate_pin(init.a[7], GPIOAF::AF5, "spi1 hodi");
+    alternate_pin(init.a[5], GPIOAF::AF5, "spi1 clk", GPIOSpeed::MEDIUM);
+    alternate_pin(init.a[6], GPIOAF::AF5, "spi1 hido", GPIOSpeed::MEDIUM);
+    alternate_pin(init.a[7], GPIOAF::AF5, "spi1 hodi", GPIOSpeed::MEDIUM);
     init.a[6].pullupd = GPIOPullUpD::PULL_UP;           // the driver's output is open drain
     output_pin(init.a[4], GPIOSet::SET, "spi1 cs drv8323s");
     output_pin(init.c[13], GPIOSet::RESET, "drv enable");
     init.c[14].mode = GPIOMode::INPUT;
     init.c[14].pullupd = GPIOPullUpD::PULL_UP;
     init.c[14].function = "drv fault, active low";
+    if constexpr (board_config.temperature_sensor != BoardTemperatureSensor::NONE) {
+        alternate_pin(init.a[15], GPIOAF::AF4, "i2c1 scl", GPIOSpeed::LOW);
+        alternate_pin(init.b[9], GPIOAF::AF4, "i2c1 sda", GPIOSpeed::LOW);
+        init.a[15].pullupd = init.b[9].pullupd = GPIOPullUpD::PULL_UP;
+        init.a[15].otype = init.b[9].otype = GPIOOType::OPEN_DRAIN;
+    }
     output_pin(init.c[4], GPIOSet::SET, "spi1 cs bmi270");      // not used: parked high
     output_pin(init.c[3], GPIOSet::SET, "spi1 cs 2");
 
@@ -305,6 +320,13 @@ struct GateDriverIO {
     }
 };
 inline constinit volatile uint32_t gate_driver_errors = ~0u;    // a bit for every register that did not take its value, 0: configured
+inline constinit volatile uint32_t gate_driver_status = 0;
+inline constinit volatile bool gate_driver_failed = false;       // it did not take its settings: off until the board is reset
+inline constexpr uint16_t gate_driver_settings[] = {drv8323::get_reg(board_config.gate_driver, 0), drv8323::get_reg(board_config.gate_driver, 1),
+                                                    drv8323::get_reg(board_config.gate_driver, 2), drv8323::get_reg(board_config.gate_driver, 3),
+                                                    drv8323::get_reg(board_config.gate_driver, 4)};
+inline constinit uint16_t gate_driver_registers[5] = {};        // what was read back of its control registers
+inline constinit float gate_driver_amplifiers[3] = {};          // A, what they said without a current right after that
 inline constinit volatile bool gate_driver_ready = false;       // and the outputs may be on
 inline bool gate_driver_fault() { return !gpio_read(gpio_port<'C'>(), 14); }
 
@@ -320,6 +342,39 @@ struct BoardMeasurement {
     float motor_velocity = 0;               // rad/s
 };
 
+// What the recorder can have besides every other static variable: the fast
+// loop's values of one pwm period, kept up to date while it runs
+struct BoardSignals {
+    float i_a, i_b, i_c;                    // A, as measured
+    float i_d, i_q;                         // peak A of a phase, behind the current filter
+    float i_d_desired, i_q_desired;         // A, with the test signal
+    float v_d, v_q;                         // peak V of a phase, of the pwm period after the next edge
+    float vbus;                             // V
+    float excitation;                       // the test signal
+    float electrical_position;              // rad at the motor
+    int32_t encoder;                        // counts, wraps
+    uint32_t frame[2];                      // of the encoder, as it came, and in the last byte 1 if it was not taken
+};
+inline BoardSignals signals;
+inline constinit Recorder recorder{};
+inline constinit Excitation excitation{};
+
+// The current controller, with the test signal on top of its command
+struct BoardCurrentController : FOC<board_config.foc, 1.f / pwm_frequency_hz> {
+    FOCStatus update(FOCCommand command, const BoardMeasurement& measured) {
+        float e = 0;
+        if (recorder.running() && command.mode == FOCMode::CURRENT) {
+            switch (excitation.config.axis) {
+                case Excitation::I_D: command.i_d += e = excitation.step(); break;
+                case Excitation::I_Q: command.i_q += e = excitation.step(); break;
+                case Excitation::V_Q: command.v_q += e = excitation.step(); break;
+            }
+        }
+        signals.excitation = e;
+        return FOC::update(command, measured);
+    }
+};
+
 struct BoardFastLoopSensors {
     static constexpr float adc_gain = -3.3f / 4096 / (board_config.shunt * drv8323::csa_gain(board_config.gate_driver));   // A per count from mid scale
     static constexpr int32_t cpr = BoardEncoder::cpr, rollover = BoardEncoder::rollover;    // the position wraps at +-rollover counts
@@ -330,24 +385,35 @@ struct BoardFastLoopSensors {
     static constexpr int32_t electrical_zero_offset = cpr / static_cast<int32_t>(board_config.foc.num_poles) / 2;
 
     BoardMeasurement update() {
+        // First of all: the frame is to be over when the pwm switches, 5 us after the
+        // middle of the off time and earlier with much voltage on the motor. The right
+        // wheel's iC-PZ misses the frames that an edge falls into
+        const int32_t difference = encoder.next();
         BoardMeasurement m;
         m.timestamp = get_clock();
         m.i_a = gain[0] * (static_cast<int32_t>(adc_read_injected<3>(0)) - 2048) - bias[0];
         m.i_b = gain[1] * (static_cast<int32_t>(adc_read_injected<4>(0)) - 2048) - bias[1];
         m.i_c = gain[2] * (static_cast<int32_t>(adc_read_injected<5>(0)) - 2048) - bias[2];
         m.vbus = vbus;
+        if constexpr (board_config.current_max > 0) {
+            const bool over = fabsf2(m.i_a) > board_config.current_max || fabsf2(m.i_b) > board_config.current_max || fabsf2(m.i_c) > board_config.current_max;
+            if (over && was_over) overcurrent = true;
+            was_over = over;
+        }
 
-        const int32_t difference = encoder.finish();
         wrapped = wrap1(wrapped + difference, rollover);
         m.motor_encoder = wrapped;
         m.motor_position = dir * rad_per_count * wrap1(wrapped - position_zero, rollover);
         m.motor_velocity = dir * rad_per_count * pwm_frequency_hz * difference;
         m.motor_electrical_position = phase_mode * rad_per_count * (wrapped - electrical_zero - electrical_zero_offset);
-        encoder.start();        // the next one
         return m;
     }
     void feedback(const FOCStatus& foc) {
-        if (foc.mode == FOCMode::PHASE_LOCK) electrical_zero = wrapped;
+        const bool align = foc.mode == FOCMode::PHASE_LOCK;
+        if (align) electrical_zero = wrapped;
+        if (align && !was_align) recorder.trigger();
+        if (recorder.running()) encoder.last_reading(signals.frame);
+        was_align = align;
     }
     // A and from the readings at the crest, where no current flows through the shunts
     float zero_reading(int phase) const {
@@ -357,12 +423,30 @@ struct BoardFastLoopSensors {
     }
 
     BoardEncoder encoder{};
+    bool was_align = false, was_over = false;
+    volatile bool overcurrent = false;
     int32_t wrapped = 0;
     // from the board's calibration, or measured at the start
     float bias[3] = {};
     int32_t electrical_zero = 0, position_zero = 0;
     float vbus = 24;                                // filtered, by the main loop
 };
+
+inline void board_signals_update(const FOCStatus& foc, const BoardMeasurement& m) {
+    auto& s = signals;
+    s.i_a = m.i_a;
+    s.i_b = m.i_b;
+    s.i_c = m.i_c;
+    s.i_d = foc.i_d;
+    s.i_q = foc.i_q;
+    s.i_d_desired = foc.i_d_desired;
+    s.i_q_desired = foc.i_q_desired;
+    s.v_d = foc.v_d;
+    s.v_q = foc.v_q;
+    s.vbus = m.vbus;
+    s.electrical_position = m.motor_electrical_position;
+    s.encoder = m.motor_encoder;
+}
 
 struct BoardPWM {
     static constexpr float period = pwm_period;
@@ -375,15 +459,18 @@ struct BoardPWM {
                                           hrtim_output_mask(phase_c, false, true);
 
     void update(const FOCStatus& foc, const BoardMeasurement& measured) {
+        if (recorder.active()) board_signals_update(foc, measured);
         const FOCMode wanted = gate_driver_ready ? foc.mode : FOCMode::OPEN;
         if (wanted != mode) set_mode(wanted);
-        const float v_to_pwm = period / (measured.vbus > 7 ? measured.vbus : 7);
+        // none in the period in which the outputs begin
+        const float v_to_pwm = start != 0 ? 0 : period / (measured.vbus > 7 ? measured.vbus : 7);
         hrtim_compare1(phase_a, fsat2(foc.v_a * v_to_pwm + period / 2, pwm_min, pwm_max));
         hrtim_compare1(phase_b, fsat2(foc.v_b * v_to_pwm + period / 2, pwm_min, pwm_max));
         hrtim_compare1(phase_c, fsat2(foc.v_c * v_to_pwm + period / 2, pwm_min, pwm_max));
     }
 
     void set_mode(FOCMode new_mode) {
+        const bool was_pwm = mode != FOCMode::OPEN && mode != FOCMode::BRAKE;
         switch (new_mode) {
             case FOCMode::OPEN:
                 hrtim_output_disable(high_sides | low_sides);
@@ -398,16 +485,30 @@ struct BoardPWM {
                 hrtim_update_enable();
                 break;
             default:    // pwm
+                if (was_pwm) break;             // the outputs are on already
                 hrtim_update_disable();
                 for (HRTIMTimer timer : {phase_a, phase_b, phase_c}) {
                     hrtim_output1_events(timer, HRTIMEvent::CMP1, HRTIMEvent::NONE);
                 }
                 hrtim_update_enable();
-                hrtim_output_enable(high_sides | low_sides);
+                // Not now, some 12 us into the period, where a phase could begin with any
+                // piece of a pulse: the next period begins in the middle of the low sides' time
+                start = high_sides | low_sides;
                 break;
         }
+        if (new_mode == FOCMode::OPEN || new_mode == FOCMode::BRAKE) start = 0;
         mode = new_mode;
     }
+    // First in the fast loop, 2 us after the middle of the low sides' time. The
+    // compare values are still those of the last pass: without a voltage the same on
+    // all phases, which are low together for the first 3 us and then switch together.
+    void period_begin() {
+        if (start != 0) {
+            hrtim_output_enable(start);
+            start = 0;
+        }
+    }
+    uint32_t start = 0;                             // outputs that wait for the next period
 
     volatile FOCMode mode = FOCMode::OPEN;
 };

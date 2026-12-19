@@ -506,8 +506,8 @@ inline void tmotor_device_init() {
 constexpr float tmotor_num_poles = 14;                  // electrical revolutions per motor revolution
 constexpr auto tmotor_foc_param = FOCParam{
     .num_poles = tmotor_num_poles,
-    .pi_d = {.kp = 2, .ki = .1f, .ki_limit = 10, .command_max = 10},
-    .pi_q = {.kp = 2, .ki = .1f, .ki_limit = 10, .command_max = 10},
+    .pi_d = {.kp = 1.333f, .ki = .06667f, .ki_limit = 6.667f, .command_max = 6.667f},
+    .pi_q = {.kp = 1.333f, .ki = .06667f, .ki_limit = 6.667f, .command_max = 6.667f},
     .current_filter_frequency_hz = 40000,
 };
 

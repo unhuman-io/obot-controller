@@ -1,6 +1,8 @@
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
+#include "control/chrono_types.h"
 #include "motor_board.h"
 #include "basic_config.h"
 #include "system.h"
@@ -13,8 +15,8 @@
 // configuration the motor and its encoder, control/supervisor.cppm the start
 // and the faults, calibration/ what belongs to the one board.
 //
-// It is at the start of the flash and loaded with dfu-util. A loop or a
-// background that stops ends in the processor's bootloader, by the watchdog.
+// It is behind the USB bootloader (bootloader/usb_bootloader.cpp), where a loop
+// or a background that stops ends, by the watchdog, and is loaded with dfu-util.
 
 // ---------------------------------------------------------------- the loops
 
@@ -42,6 +44,24 @@ SupervisorInput supervisor_input();     // below: they look at both loops
 void main_loop_sense();
 void main_loop_done(const obot::MotorStatusRegular& status);
 
+// The motor's temperature. While the motor is controlled a probe's d current comes on top now and then
+constexpr bool has_winding = board_config.winding.resistance_25 != 0;
+constinit WindingTemperature<board_config.winding, 1.f / main_loop_frequency_hz> winding{};
+template <typename FastLoopStatus>
+float winding_update(const FastLoopStatus& s, const obot::MotorCommand& command) {
+    if constexpr (!has_winding) return 0;
+    return winding.update({.i_d = s.controller.i_d,
+                           .i_q = s.controller.i_q,
+                           .v_d = s.controller.v_d,
+                           .electrical_position = s.measured.motor_electrical_position,
+                           .velocity = s.measured.motor_velocity,
+                           .velocity_desired = command.velocity_desired,
+                           .bus_voltage = s.measured.vbus,
+                           .controlled = (command.mode_desired == obot::VELOCITY || command.mode_desired == obot::POSITION) && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault &&
+                                         !(recorder.active() && excitation.config.axis != Excitation::NONE),    // not on top of a test signal
+                           .automatic = !recorder.active()});
+}
+
 struct BoardSensorStatus {
     float output_position;              // rad
     float torque;                       // Nm
@@ -56,20 +76,32 @@ struct BoardSensorPolicy {
     volatile uint32_t count = 0;
 };
 
-volatile bool calibration_busy = false;     // the flash is: the motor stays off
+volatile bool calibration_busy = false;     // the flash is: the motor stays off, and the supervisor where it is
 
 struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand> {
     using Controllers = MotorControllerPolicy<controller_param, 1.f / main_loop_frequency_hz, SupervisedCommand>;
     template <typename Status>
     typename Status::ExpectedCommand update(const Status& s) {
-        uint32_t count;
-        obot::MotorCommand host = HostCommand::latest.read(count);
-        if (calibration_busy) host.mode_desired = obot::OPEN;
-        SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
-        SupervisedCommand::count = count;
-        const auto foc = Controllers::update(s);
+        if (calibration_busy) {
+            // The supervisor stands still: an alignment would come to its end without a
+            // current, and a command that clears the faults would be lost
+            SupervisedCommand::command.mode_desired = obot::OPEN;
+        } else {
+            uint32_t count;
+            const obot::MotorCommand host = HostCommand::latest.read(count);
+            SupervisedCommand::command = supervisor.update(host, count, supervisor_input());
+            SupervisedCommand::count = count;
+        }
+        // The controllers know what is left of the current, so that the velocity's integral doesn't go on beyond it
+        const float current_limit = board_config.winding.current_limit != 0 ? winding.current_limit(board_temperature) : control_infinity;
+        Controllers::velocity_controller.pid().output_limit_ = current_limit;
+        auto foc = Controllers::update(s);
+        if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
+        // whatever it comes from: a controller, the host's torque or its current
+        if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, current_limit);
 
         obot::MotorStatusRegular out = status.read();
+        out.iq_desired = foc.foc.i_q;
         out.flags.error = supervisor.error();
         if (supervisor.fault) out.flags.mode = obot::FAULT;
         out.joint_velocity = out.motor_velocity;
@@ -84,7 +116,7 @@ struct BoardConfig : BasicDefaultConfig {
         main_loop_frequency = main_loop_frequency_hz;
     }
     using FastLoopSensorPolicy = BoardFastLoopSensors;
-    using FastLoopControllerType = FOC<board_config.foc, 1.f / pwm_frequency_hz>;
+    using FastLoopControllerType = BoardCurrentController;
     using FastLoopOutputPolicy = BoardPWM;
     using MainLoopSensorPolicy = BoardSensorPolicy;
     using MainLoopControllerPolicy = BoardControllerPolicy;
@@ -92,6 +124,11 @@ struct BoardConfig : BasicDefaultConfig {
 template <auto config = BoardConfig{}>
 struct Config : BasicConfig<config> {};
 using MySystem = System<Config<>>;
+
+// Time since pin_config, from the cpu's cycle counter, as a std::chrono clock: control/clock.cppm
+inline uint32_t clock_cycles() { return DWT->CYCCNT; }
+using SteadyClock = CycleClock<static_cast<uint32_t>(CPU_FREQUENCY_HZ), clock_cycles>;
+static_assert(std::chrono::is_clock_v<SteadyClock>);
 constinit auto& fast_loop = MySystem::fast_loop;
 constinit auto& main_loop = MySystem::main_loop;
 
@@ -101,7 +138,9 @@ void fast_loop_isr() {
     static uint32_t t_last;
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
+    fast_loop.output.period_begin();
     MySystem::fast_loop.update();
+    recorder.step();
     adc_injected_end_of_sequence_clear<5>();
     t_period_fastloop = t_start - t_last;
     t_last = t_start;
@@ -109,9 +148,14 @@ void fast_loop_isr() {
     t_exec_fastloop = t_exec;
     if (t_exec > t_exec_fastloop_max) t_exec_fastloop_max = t_exec;
 }
+// From the ram: 4600 cycles instead of 6900 on the board with an iC-PZ, where the fast
+// loop leaves it 40 % of the cpu. It doesn't fit into the flash's cache. The fast loop
+// gains next to nothing there. gcc's assembler warns that a section of data has code in it
+[[gnu::section(".data.main_loop"), gnu::noinline]]
 void main_loop_isr() {
     const uint32_t t_start = DWT->CYCCNT;
     std::atomic_signal_fence(std::memory_order_acq_rel);
+    SteadyClock::update();
     MySystem::main_loop.update();
     hrtim_master_cmp1_interrupt_clear();
     const uint32_t t_exec = DWT->CYCCNT - t_start;
@@ -130,11 +174,16 @@ struct MotorCalibration {
         ELECTRICAL_ZERO = 1 << 0,
         POSITION_ZERO   = 1 << 1,
         CURRENT_BIAS    = 1 << 2,
+        RESISTANCE      = 1 << 3,
     };
     uint32_t valid = 0;                     // the ones that have been set
-    int32_t electrical_zero = 0;            // encoder counts where an alignment holds the rotor
+    // where an alignment holds the rotor, in turns of the motor's shaft as an
+    // unsigned 0.32 fixed point number: the same for every encoder, and differences wrap by themselves
+    uint32_t electrical_zero = 0;
     int32_t position_zero = 0;              // encoder counts where the position is 0
     float current_bias[3] = {};             // A, phases a, b, c: what the sensors read without a current
+    float resistance = 0;                   // ohm of a phase at 25 deg C
+    uint32_t reserved = 0;
     constexpr bool has(Valid which) const { return (valid & which) != 0; }
 };
 
@@ -171,13 +220,14 @@ void calibration_apply() {
     const C& c = calibration_data;
     auto& s = fast_loop.sensors;
     s.position_zero = c.has(C::POSITION_ZERO) ? c.position_zero : 0;
+    if (c.has(C::RESISTANCE) && c.resistance > 0) winding.resistance_25 = c.resistance;
     stored_bias_known = false;              // the main loop compares with it
     std::atomic_signal_fence(std::memory_order_seq_cst);
     for (int i = 0; i < 3; i++) stored_bias[i] = c.current_bias[i];
     std::atomic_signal_fence(std::memory_order_seq_cst);
     stored_bias_known = c.has(C::CURRENT_BIAS);
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
-        s.electrical_zero = c.electrical_zero;
+        s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
     }
 }
@@ -187,7 +237,7 @@ void calibration_take() {
     using C = MotorCalibration;
     const auto& s = fast_loop.sensors;
     if (zero_known && BoardEncoder::absolute) {
-        calibration_data.electrical_zero = s.electrical_zero;
+        calibration_data.electrical_zero = turn_from_counts(s.electrical_zero, BoardEncoder::cpr);
         calibration_data.valid |= C::ELECTRICAL_ZERO;
     }
     if (supervisor.current_zero_known) {
@@ -198,12 +248,11 @@ void calibration_take() {
 
 // From the main loop, once an alignment has ended
 void alignment_done() {
-    constexpr int32_t turn = BoardEncoder::cpr / static_cast<int32_t>(board_config.foc.num_poles);      // electrical
     if (calibration_data.has(MotorCalibration::ELECTRICAL_ZERO)) {
-        int32_t difference = (fast_loop.sensors.electrical_zero - calibration_data.electrical_zero) % turn;
-        if (difference > turn / 2) difference -= turn;
-        if (difference < -turn / 2) difference += turn;
-        align_difference = 360.f * difference / turn;
+        const uint32_t found = turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr);
+        // times the electrical turns in one of the shaft, it wraps once per electrical turn
+        const int32_t electrical = (found - calibration_data.electrical_zero) * static_cast<uint32_t>(board_config.foc.num_poles);
+        align_difference = electrical * (360.f / 4294967296.f);
     }
     zero_known = true;
     alignments = alignments + 1;
@@ -212,6 +261,8 @@ void alignment_done() {
 // --------------------------------------------------------- around the loops
 
 SupervisorInput supervisor_input() {
+    const bool overcurrent = fast_loop.sensors.overcurrent;
+    if (overcurrent) fast_loop.sensors.overcurrent = false;     // the supervisor keeps it
     if (supervisor.aligned) {
         supervisor.aligned = false;
         alignment_done();
@@ -220,13 +271,15 @@ SupervisorInput supervisor_input() {
         .driver_ready = gate_driver_ready,
         .driver_fault = gate_driver_ready && gate_driver_fault(),
         .encoder_fault = fast_loop.sensors.encoder.fault(),
-        .init_failure = !encoder_ok || bias_fault,
+        .overcurrent = overcurrent && supervisor.current_zero_known,    // the zero comes from that of an amplifier that was off
+        .init_failure = !encoder_ok || bias_fault || gate_driver_failed,
         .zero_known = zero_known,
         .bus_voltage = fast_loop.sensors.vbus,
     };
 }
 
 volatile float v3v3 = 3.3f;
+volatile float vbus_lowest = 0;             // V, of the single readings since the gate driver's start began
 
 // The bus voltage, and the zero of the current sensors: quickly while there
 // is no voltage on the motor, and slowly for as long as it runs. With the
@@ -239,6 +292,7 @@ void main_loop_sense() {
     static bool started, bias_started;
     const float vbus = adc_read<1>() * (v3v3 / 4096 / divider);
     s.vbus = started ? s.vbus + vbus_alpha * (vbus - s.vbus) : vbus;
+    if (vbus < vbus_lowest) vbus_lowest = vbus;
     started = true;
     // Without its supply or its enable the gate driver's amplifiers are at 0 V, which is 82 A
     // on a wheel: nothing to learn from, and after it the zero is measured anew
@@ -268,7 +322,10 @@ void main_loop_sense() {
 
 char serial_number[13];
 extern const USBApplication usb_application;
-constinit USBDevice<USBPort, usb_application> usb;
+// The status goes out at the end of the main loop, whose length varies: the time between
+// two of them has to be looked at
+using BoardUSBPort = BasicUSBPort<USBPortConfig{.check_newest_time = true}, SteadyClock>;
+constinit USBDevice<BoardUSBPort, usb_application> usb;
 volatile bool reset_request, bootloader_request;
 
 constexpr USBApplication usb_application = {
@@ -292,7 +349,7 @@ constexpr USBApplication usb_application = {
         if (command.mode_desired == obot::BOARD_RESET) reset_request = true; },
     .detach = [] { bootloader_request = true; },
 };
-void usb_isr() { USBPort::interrupt(usb); }
+void usb_isr() { BoardUSBPort::interrupt(usb); }
 
 volatile float temperature = 0;             // deg C, the processor
 
@@ -300,12 +357,16 @@ void main_loop_done(const obot::MotorStatusRegular& status) {
     static uint32_t n;
     obot::MotorStatusRegular out = status;
     out.rr_data.type = obot::FLOAT;
-    if (n++ & 1) {
+    n = n < 2 ? n + 1 : 0;
+    if (n == 0 || (n == 2 && !has_winding)) {
         out.rr_data.index = BUS_VOLTAGE_INDEX;
         out.rr_data.data = fast_loop.sensors.vbus;
-    } else {
+    } else if (n == 1) {
         out.rr_data.index = MICROCONTROLLER_TEMPERATURE_INDEX;
         out.rr_data.data = temperature;
+    } else {
+        out.rr_data.index = MOTOR_TEMPERATURE_INDEX;
+        out.rr_data.data = winding.temperature;
     }
     usb.send_status(&out, sizeof(out));
 }
@@ -338,7 +399,19 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //                                       into the cal_ variables
 //   align                               finds the electrical zero again, when the host has
 //                                       the motor in open mode
-//   go_to_bootloader=b007, reset        into the processor's bootloader at the reset
+//   drv_regs                            of the last start of the gate driver: its control registers,
+//                                       the setting and what was read back, and what the current
+//                                       amplifiers said without a current
+//   probe                               measures the motor's resistance, when it is controlled
+//   resistance_at=<deg C>               the motor is at this temperature, and was in the last probe:
+//                                       its resistance from now on, and into cal_resistance
+//   recorder                            where the recorder, the test signal and the signals are: lines
+//                                       of a name, an address and a length in words, then the signals
+//                                       with their addresses and types
+//   record, record=0                    starts the recorder and the test signal, stops them.
+//                                       At a start of the board it waits for the alignment
+//   $<packet>                           the gdb requests of text_api.h: memory
+//   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
 #define READ(name, value)         text_float(name, [] { return static_cast<float>(value); })
@@ -348,6 +421,14 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
     text_int(name, [] { return static_cast<int64_t>(calibration_data.member); }, [](int64_t v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
 #define CALIBRATION_FLOAT(name, member, bit) \
     text_float(name, [] { return calibration_data.member; }, [](float v) { calibration_data.member = v; calibration_data.valid |= MotorCalibration::bit; })
+// The main loop's filter: it is changed between two of its passes
+#define NOTCH(name, member) \
+    text_float(name, [] { return main_loop.controller.velocity_controller.get_notch().member; }, [](float v) { \
+        NotchParam notch = main_loop.controller.velocity_controller.get_notch(); \
+        notch.member = v; \
+        NVIC_DisableIRQ(HRTIM1_Master_IRQn); \
+        main_loop.controller.velocity_controller.set_notch(notch); \
+        NVIC_EnableIRQ(HRTIM1_Master_IRQn); })
 constexpr TextVariable text_variables[] = {
     // the calibration: setting one marks it as valid
     CALIBRATION_INT("cal_electrical_zero", electrical_zero, ELECTRICAL_ZERO),
@@ -377,6 +458,12 @@ constexpr TextVariable text_variables[] = {
     TUNE("vki", main_loop.controller.velocity_controller.pid().ki_),
     TUNE("vki_limit", main_loop.controller.velocity_controller.pid().ki_limit_),
     TUNE("vmax", main_loop.controller.velocity_controller.pid().command_max_),
+    text_float("vvel_filter", [] { return main_loop.controller.velocity_controller.get_velocity_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.set_velocity_filter_frequency(hz); }),
+    NOTCH("vnotch", frequency_hz),                      // Hz, 0: none
+    NOTCH("vnotch_zero", zero_damping),
+    NOTCH("vnotch_damping", damping),
+    text_float("voutput_filter", [] { return main_loop.controller.velocity_controller.pid().get_output_filter_frequency(); }, [](float hz) { main_loop.controller.velocity_controller.pid().set_output_filter_frequency(hz); }),
+    text_float("iq_filter", [] { return fast_loop.controller.get_current_filter_frequency(); }, [](float hz) { fast_loop.controller.set_current_filter_frequency(hz); }),
 
     // measured
     FAST_STATUS("ia", measured.i_a),
@@ -395,10 +482,24 @@ constexpr TextVariable text_variables[] = {
     READ("vbus", fast_loop.sensors.vbus),
     READ("3v3", v3v3),
     READ("Tmicro", temperature),
+    READ("Tboard", board_temperature),
+    READ_INT("Tboard_ok", board_temperature_ok),
+    READ_INT("Tboard_errors", board_temperature_errors),
+
+    // the motor's temperature, from its resistance
+    READ("Tmotor", winding.temperature),
+    READ("Tmotor_deviation", winding.deviation()),      // how far off that may be
+    READ("current_limit", winding.current_limit(board_temperature)),     // A, at that temperature
+    READ("resistance", winding.resistance),             // ohm, of the last probe
+    TUNE("resistance_25", winding.resistance_25),
+    TUNE("probe_period", winding.probe_period),         // s, 0: on request only
+    READ_INT("probes", winding.probes),
+    READ_INT("probe_result", winding.result),           // 1 ok, 2 it moved, 3 implausible, 4 switched off
+    CALIBRATION_FLOAT("cal_resistance", resistance, RESISTANCE),
 
     // the encoder and its electrical zero
     READ_INT("menc", fast_loop.get_status().measured.motor_encoder),
-    READ_INT("electrical_zero_pos", fast_loop.sensors.electrical_zero),
+    READ_INT("electrical_zero", turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr)),     // 2^32 is a turn of the shaft
     READ_INT("zero_known", zero_known),
     READ_INT("alignments", alignments),
     READ("align_difference", align_difference),
@@ -413,11 +514,18 @@ constexpr TextVariable text_variables[] = {
     // the supervisor: 0 waits for supply, gate driver and encoder, 1 current zero, 2 aligns, 3 runs
     READ_INT("phase", supervisor.phase),
     READ_INT("error", supervisor.error().all),
+    READ_INT("fault_phase", supervisor.fault_phase),        // of the last fault, and how long after its start, s
+    READ("fault_time", static_cast<float>(supervisor.fault_ticks) / main_loop_frequency_hz),
     READ_INT("mode", main_loop.controller.status.read().flags.mode),
     TUNE("host_timeout", supervisor.host_timeout),      // s, 0: none
+    TUNE("align_current", supervisor.align_current),    // A
+    READ_INT("record_state", recorder.state),           // 1 waits for an alignment, 2 runs, 3 done
+    READ_INT("record_count", recorder.count),
     READ_INT("drv_errors", gate_driver_errors),
     READ_INT("drv_ready", gate_driver_ready),
+    READ_INT("drv_failed", gate_driver_failed),         // it did not take its settings: see drv_regs
     READ_INT("drv_fault", gate_driver_fault()),
+    READ_INT("drv_status", gate_driver_status),          // of its first fault: status 2 << 16 | status 1
     READ_INT("invalid_command_count", main_loop.controller.invalid_command_count),
 
     // timing, cpu cycles
@@ -429,21 +537,95 @@ constexpr TextVariable text_variables[] = {
     READ_INT("t_exec_mainloop", t_exec_mainloop),
     READ_INT("t_exec_mainloop_max", t_exec_mainloop_max),
     READ_INT("cpu_frequency", CPU_FREQUENCY_HZ),
-    READ_INT("usb_errors", USBPort::errors),
-    READ_INT("usb_resets", USBPort::resets),
+    READ_INT("usb_errors", BoardUSBPort::errors),
+    READ_INT("usb_resets", BoardUSBPort::resets),
 };
 #undef TUNE
+#undef NOTCH
 #undef READ
 #undef READ_INT
 #undef FAST_STATUS
 #undef CALIBRATION_INT
 #undef CALIBRATION_FLOAT
 
+struct TextMemory {
+    static uint32_t read(uint32_t address, uint8_t* data, uint32_t length) { return memory_read(address, data, length); }
+    static uint32_t write(uint32_t address, const uint8_t* data, uint32_t length) { return memory_write(address, data, length); }
+};
+
+struct Signal {
+    const char* name;
+    const void* address;
+    char type;                  // as python's struct has them
+};
+constexpr Signal signal_list[] = {
+    {"i_a", &signals.i_a, 'f'},
+    {"i_b", &signals.i_b, 'f'},
+    {"i_c", &signals.i_c, 'f'},
+    {"i_d", &signals.i_d, 'f'},
+    {"i_q", &signals.i_q, 'f'},
+    {"i_d_desired", &signals.i_d_desired, 'f'},
+    {"i_q_desired", &signals.i_q_desired, 'f'},
+    {"v_d", &signals.v_d, 'f'},
+    {"v_q", &signals.v_q, 'f'},
+    {"vbus", &signals.vbus, 'f'},
+    {"excitation", &signals.excitation, 'f'},
+    {"electrical_position", &signals.electrical_position, 'f'},
+    {"encoder", &signals.encoder, 'i'},
+    {"frame0", &signals.frame[0], 'I'},
+    {"frame1", &signals.frame[1], 'I'},
+};
+
+uint32_t address_of(const volatile void* p) { return reinterpret_cast<uint32_t>(p); }
+
+void recorder_describe(TextOut& out) {
+    const auto line = [&out](const char* name, const volatile void* address) {
+        out.put(name);
+        out.put(' ');
+        out.put_number(static_cast<int64_t>(address_of(address)));
+        out.put(' ');
+    };
+    const auto block = [&](const char* name, const volatile void* address, uint32_t size) {
+        line(name, address);
+        out.put_number(static_cast<int64_t>(size / 4));
+        out.put('\n');
+    };
+    block("config", &recorder.config, sizeof(recorder.config));
+    block("buffer", recorder.buffer, sizeof(recorder.buffer));
+    block("test_signal", &excitation.config, sizeof(excitation.config));
+    for (const Signal& signal : signal_list) {
+        line(signal.name, signal.address);
+        out.put(signal.type);
+        out.put('\n');
+    }
+}
+
+// The fast loop reads the channels, where a fault would end everything: ram only
+bool recorder_start() {
+    recorder.stop();
+    excitation.start();
+    return recorder.start([](const volatile void* p) {
+        const uint32_t address = address_of(p);
+        return (address & 3) == 0 && address >= 0x20000000 && address < address_of(&_estack);
+    });
+}
+
+// At the start: the first 0.65 s of the alignment, in which its current comes up,
+// for a motor that doesn't start
+void recorder_wait_for_alignment() {
+    recorder.config = {.channels = 6, .decimation = 12, .samples = Recorder::words / 6, .lead = 1, .on_trigger = 1};
+    const void* channels[] = {&signals.i_a, &signals.i_b, &signals.i_c, &signals.v_d, &signals.frame[0], &signals.frame[1]};
+    for (uint32_t i = 0; i < std::size(channels); i++) recorder.config.address[i] = static_cast<Recorder::Word*>(channels[i]);
+    recorder_start();
+}
+
 void text_request(const char* request, TextOut& out) {
     static bool bootloader_at_reset;
     const auto is = [request](const char* name) { return std::strcmp(request, name) == 0; };
     const bool motor_off = fast_loop.output.mode == FOCMode::OPEN;
-    if (is("name") || is("config")) {
+    if (request[0] == '$') {
+        gdb_request<TextMemory>(request, out, text_request);
+    } else if (is("name") || is("config")) {
         out.put(board_config.name);
     } else if (is("serial")) {
         out.put(serial_number);
@@ -461,6 +643,44 @@ void text_request(const char* request, TextOut& out) {
         out.put("ok");
     } else if (is("cal_take")) {
         calibration_take();
+        out.put("ok");
+    } else if (is("drv_regs")) {
+        for (uint32_t n = 0; n < std::size(gate_driver_settings); n++) {
+            out.put_number(static_cast<int64_t>(drv8323::driver_control_addr + n));
+            for (const uint16_t value : {gate_driver_settings[n], gate_driver_registers[n]}) {
+                const uint8_t bytes[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
+                out.put(" 0x");
+                out.put_hex(bytes, 2);
+            }
+            out.put('\n');
+        }
+        for (const float amplifier : gate_driver_amplifiers) {
+            out.put_number(amplifier);
+            out.put(' ');
+        }
+        out.put('A');
+    } else if (is("probe")) {
+        winding.probe_request = true;
+        out.put("ok");
+    } else if (std::strncmp(request, "resistance_at=", 14) == 0) {
+        float at = 0;
+        const bool number = text_to_float(request + 14, at);
+        NVIC_DisableIRQ(HRTIM1_Master_IRQn);                // the main loop's, which goes on with the estimate
+        const bool calibrated = number && at > -40 && at < 150 && has_winding && winding.calibrate(at);
+        NVIC_EnableIRQ(HRTIM1_Master_IRQn);
+        if (calibrated) {
+            calibration_data.resistance = winding.resistance_25;
+            calibration_data.valid |= MotorCalibration::RESISTANCE;
+            out.put("ok");
+        } else {
+            out.put("no probe yet, or not a temperature");
+        }
+    } else if (is("recorder")) {
+        recorder_describe(out);
+    } else if (is("record")) {
+        out.put(recorder_start() ? "ok" : "these settings do not work");
+    } else if (is("record=0")) {
+        recorder.stop();
         out.put("ok");
     } else if (is("api_length")) {
         out.put_number(static_cast<int64_t>(std::size(text_variables)));
@@ -519,7 +739,7 @@ GlobalTask<void, 2, 160> system_task(CycleScheduler& sched) {
         adc_start_injected<1>();
 
         if (bootloader_request || reset_request) {
-            USBPort::disconnect();                  // and with it the host's commands
+            BoardUSBPort::disconnect();                  // and with it the host's commands
             GateDriverIO::enable(false);            // the motor off
             co_await sched.async_delay_us(10'000);
             if (bootloader_request) system_reset_to_bootloader();
@@ -531,16 +751,24 @@ GlobalTask<void, 2, 160> system_task(CycleScheduler& sched) {
 // The settings into the gate driver and back: a bit for every register that
 // doesn't have its value. 0.4 ms. drv8323::config_async is for a start that comes once.
 uint32_t gate_driver_configure() {
-    static constexpr uint16_t regs[] = {drv8323::get_reg(board_config.gate_driver, 0), drv8323::get_reg(board_config.gate_driver, 1),
-                                        drv8323::get_reg(board_config.gate_driver, 2), drv8323::get_reg(board_config.gate_driver, 3),
-                                        drv8323::get_reg(board_config.gate_driver, 4)};
     uint32_t errors = 0;
-    for (uint32_t n = 0; n < std::size(regs); n++) {
+    for (uint32_t n = 0; n < std::size(gate_driver_settings); n++) {
         const uint8_t address = drv8323::driver_control_addr + n;
-        drv8323::write<GateDriverIO>(address, regs[n]);
-        if (drv8323::read<GateDriverIO>(address) != regs[n]) errors |= 1u << n;
+        drv8323::write<GateDriverIO>(address, gate_driver_settings[n]);
+        gate_driver_registers[n] = drv8323::read<GateDriverIO>(address);
+        if (gate_driver_registers[n] != gate_driver_settings[n]) errors |= 1u << n;
     }
     return errors;
+}
+
+// With the motor off, so without a current
+bool amplifiers_at_zero() {
+    bool at_zero = true;
+    for (int i = 0; i < 3; i++) {
+        gate_driver_amplifiers[i] = fast_loop.sensors.zero_reading(i);
+        if (fabsf2(gate_driver_amplifiers[i]) > board_config.bias_max + 2) at_zero = false;     // one reading: with its noise
+    }
+    return at_zero;
 }
 
 // The gate driver gets its settings when the bus voltage is there, at the
@@ -556,21 +784,35 @@ GlobalTask<void, 3, 200> gate_driver_task(CycleScheduler& sched) {
             gate_driver_ready = false;
             drv8323::disable<GateDriverIO>();
         }
+        // what it says about its first fault, before it is cleared. 0: it can not be read, or has none
+        if (gate_driver_ready && gate_driver_fault() && gate_driver_status == 0) gate_driver_status = drv8323::status<GateDriverIO>();
         if (gate_driver_ready && supervisor.driver_clear_request) {
             supervisor.driver_clear_request = false;
             drv8323::clear_faults<board_config.gate_driver, GateDriverIO>();
         }
-        if (!gate_driver_ready && good >= 10) {
+        if (!gate_driver_ready && !gate_driver_failed && good >= 10) {
             supervisor.driver_clear_request = false;
+            vbus_lowest = vbus;
             GateDriverIO::enable(true);
             co_await sched.async_delay_us(10'000);      // its wake up
-            const uint32_t errors = gate_driver_configure();
-            gate_driver_errors = errors;
-            if (errors == 0 || !board_config.gate_driver_answers) {
+            // One try. When the settings were not taken something is wrong, which is to be
+            // found and not to be covered by another try: an init failure, with the gate
+            // driver off until the board is reset. On a board where they can not be read
+            // back the amplifiers tell: with a wrong setting they were at 3.0 V once,
+            // their zero in the mode for one direction
+            gate_driver_errors = gate_driver_configure();
+            co_await sched.async_delay_us(2'000);
+            if (vbus_lowest < board_config.supervisor.bus_voltage_min) {
+                // Its supply went away meanwhile, which is no failure of its: it starts when that is back
+                drv8323::disable<GateDriverIO>();
+                good = 0;
+                continue;
+            }
+            if (amplifiers_at_zero() && (gate_driver_errors == 0 || !board_config.gate_driver_answers)) {
                 gate_driver_ready = true;
             } else {
                 drv8323::disable<GateDriverIO>();
-                co_await sched.async_delay_us(1'000'000);
+                gate_driver_failed = true;
             }
         }
     }
@@ -602,17 +844,16 @@ GlobalTask<void, 4, 96> led_task(CycleScheduler& sched) {
     }
 }
 
-auto text_task_instance = usb_text_task<USBPort>(sched, usb, text_request, calibration_request_time_us);
+auto text_task_instance = usb_text_task<BoardUSBPort>(sched, usb, text_request, calibration_request_time_us);
 auto system_task_instance = system_task(sched);
 auto gate_driver_task_instance = gate_driver_task(sched);
 auto led_task_instance = led_task(sched);
+auto board_temperature_task_instance = board_temperature_task<board_config.temperature_sensor>(sched);
 
 // ------------------------------------------------------------------- start
 
-// The first thing out of reset, before there are any variables
+// The bootloader has started the watchdog
 void clock_config() {
-    system_start();
-    watchdog_start();
     device_rcc_clock_config<board_rcc_clock_init>();
 }
 
@@ -626,6 +867,7 @@ void adc_calibrate() {
 }
 
 void pin_config() {
+    SteadyClock::start();
     device_rcc_config<board_rcc_init>();
     device_pin_config<board_gpio_init>();
     system_serial_number(serial_number);
@@ -637,11 +879,12 @@ void pin_config() {
     calibration_apply();
     encoder_ok = BoardEncoder::init();
     fast_loop.sensors.encoder.start();
-    USBPort::start();
+    BoardUSBPort::start();
     usb.reset();
+    recorder_wait_for_alignment();
     device_hrtim_config<board_hrtim_init>();
     device_irq_config<board_irq_init>(vector_table);   // last: the loops run from here on
-    USBPort::connect();
+    BoardUSBPort::connect();
 }
 
 void os_loop() {

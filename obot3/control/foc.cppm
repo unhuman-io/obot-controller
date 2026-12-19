@@ -43,6 +43,13 @@ struct FOCStatus {
     float i_d = 0, i_q = 0, i_0 = 0;                    // measured, filtered
 };
 
+// Units: the currents i_d, i_q and the voltages v_d, v_q are amplitudes of a
+// phase, the peak A and the peak V to the neutral point. So v = R i with the
+// resistance of a phase, the electrical power is 3/2 (v_d i_d + v_q i_q), and
+// the torque per A is 3/2 of the back emf of a phase, peak V per rad/s.
+// motorlib's FOC has the same currents, but 3/2 of these voltages: a gain in
+// V/A, a voltage limit or a host's desired voltage from there is 2/3 of it here.
+
 // The measurement type needs i_a, i_b, i_c (A) and motor_electrical_position
 // (rad at the motor shaft: the electrical angle is num_poles times it)
 template <FOCParam param, float dt>
@@ -89,9 +96,9 @@ class FOC {
         const float v_alpha = cos_t * v_d + sin_t * v_q;
         const float v_beta = -sin_t * v_d + cos_t * v_q;
 
-        status_.v_a = (2.f / 3) * v_alpha;
-        status_.v_b = (-1.f / 3) * v_alpha + (1 / sqrt3) * v_beta;
-        status_.v_c = (-1.f / 3) * v_alpha - (1 / sqrt3) * v_beta;
+        status_.v_a = v_alpha;
+        status_.v_b = -.5f * v_alpha + (sqrt3 / 2) * v_beta;
+        status_.v_c = -.5f * v_alpha - (sqrt3 / 2) * v_beta;
         status_.v_d = v_d;
         status_.v_q = v_q;
         status_.i_d_desired = i_d_desired;

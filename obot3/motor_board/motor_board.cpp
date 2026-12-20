@@ -62,6 +62,29 @@ float winding_update(const FastLoopStatus& s, const obot::MotorCommand& command)
                            .automatic = !recorder.active()});
 }
 
+// How far off the electrical zero is, while the motor turns
+constexpr bool has_zero_check = has_winding && board_config.inductance != 0;
+constexpr uint32_t zero_check_divider = 10;
+constinit ZeroCheck<ZeroCheckParam{.inductance = board_config.inductance, .num_poles = board_config.foc.num_poles, .deadband = board_config.winding.deadband},
+                    static_cast<float>(zero_check_divider) / main_loop_frequency_hz>
+    zero_check{};
+template <typename FastLoopStatus>
+void zero_check_update(const FastLoopStatus& s) {
+    if constexpr (!has_zero_check) return;
+    static uint32_t tick = zero_check_divider / 2;          // not in the pass in which the winding has its slow part
+    if (++tick < zero_check_divider) return;
+    tick = 0;
+    zero_check.update({.i_d = s.controller.i_d,
+                       .i_q = s.controller.i_q,
+                       .v_d = s.controller.v_d,
+                       .v_q = s.controller.v_q,
+                       .electrical_position = s.measured.motor_electrical_position,
+                       .velocity = board_config.encoder_dir * board_config.phase_mode * s.measured.motor_velocity,
+                       .bus_voltage = s.measured.vbus,
+                       .resistance = winding.resistance_at(winding.temperature),
+                       .running = s.controller.mode == FOCMode::CURRENT && supervisor.phase == SupervisorPhase::RUN});
+}
+
 struct BoardSensorStatus {
     float output_position;              // rad
     float torque;                       // Nm
@@ -97,6 +120,7 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         Controllers::velocity_controller.pid().output_limit_ = current_limit;
         auto foc = Controllers::update(s);
         if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
+        zero_check_update(s.fast_loop);
         // whatever it comes from: a controller, the host's torque or its current
         if constexpr (board_config.winding.current_limit != 0) foc.foc.i_q = fsat(foc.foc.i_q, current_limit);
 
@@ -229,6 +253,7 @@ void calibration_apply() {
     if (BoardEncoder::absolute && c.has(C::ELECTRICAL_ZERO)) {
         s.electrical_zero = counts_from_turn(c.electrical_zero, BoardEncoder::cpr);
         zero_known = true;
+        zero_check.reset();
     }
 }
 
@@ -255,6 +280,7 @@ void alignment_done() {
         align_difference = electrical * (360.f / 4294967296.f);
     }
     zero_known = true;
+    zero_check.reset();
     alignments = alignments + 1;
 }
 
@@ -502,6 +528,11 @@ constexpr TextVariable text_variables[] = {
     READ_INT("electrical_zero", turn_from_counts(fast_loop.sensors.electrical_zero, BoardEncoder::cpr)),     // 2^32 is a turn of the shaft
     READ_INT("zero_known", zero_known),
     READ_INT("alignments", alignments),
+    // from the back emf, anew after every few turns of the motor: electrical degrees that the angle in use
+    // is ahead of the right one. The zero is to go up by that for a phase_mode of 1, and down for -1
+    READ("zero_error", zero_check.error),
+    READ_INT("zero_checks", zero_check.results),
+    READ("back_emf", zero_check.back_emf),             // V per rad/s, peak of a phase
     READ("align_difference", align_difference),
     READ_INT("encoder_ok", encoder_ok),
 #if BOARD_ENCODER_ICHAUS

@@ -226,7 +226,8 @@ def test_current_response(b):
     b.send(motor.ModeDesired.Velocity, 5)
     time.sleep(0.5)
     for axis in ("i_q", "i_d"):
-        h = current_response.response(current_response.record(Recorder(b.text), axis))
+        # the command goes on meanwhile, for a motor whose board has a host timeout
+        h = current_response.response(current_response.record(Recorder(b.text), axis, meanwhile=lambda: b.send(motor.ModeDesired.Velocity, 5)))
         for frequency in (500, 1000, 2000, 4000):
             (gain, phase), (gain_expected, phase_expected) = current_response.at(h, frequency), current_response.at(expected, frequency)
             check(f"{axis} at {frequency} Hz", abs(gain - gain_expected) < 1 and abs(phase - phase_expected) < 6,

@@ -37,7 +37,8 @@ void port_tick_period(uint32_t ms);
 void port_allow_stop(bool allow);
 // A reset into the bootloader (../boot/boot.cpp), which then waits for a program. Does not return.
 void port_enter_bootloader(void);
-uint32_t port_random(void);
+// A random number from the radio's generator. false: there is none now, and *value is 0
+bool port_random(uint32_t* value);
 
 // ---- analog: millivolts at PA1 (ADC4 channel 8), 3.0 V full scale. The pin is analog
 // unless the board's table says otherwise. --------------------------------------------

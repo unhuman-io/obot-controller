@@ -32,10 +32,15 @@ uint8_t own_address[6];
 // what the robot said last, and when
 uint32_t session, counter;
 RobotStatus robot;
-uint32_t heard_ms, heard_count;
+uint32_t heard_count;
 int8_t heard_rssi;
-bool heard;
+Heard heard;
 
+// A session number is good for session_period_ms after the board has made the next one: a
+// status has to be heard in that time, and when none has come for this long, a fifth of the
+// time is not enough listening to count on it
+inline constexpr uint32_t listen_hard_ms = 2000;
+static_assert(listen_hard_ms + 1000 < session_period_ms);
 int listening = -1;             // 0 not, 1 a fifth of the time, 2 all the time
 bool sending;
 
@@ -50,7 +55,7 @@ void pairing_changed() {
     sending = false;
     store_write(record, sizeof record);
     if (pairing.valid) key.set_key(pairing.key);
-    heard = false;
+    heard.forget();
 }
 }  // namespace
 
@@ -65,15 +70,14 @@ extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t 
     uint32_t said;
     RobotStatus status;
     if (!pairing.valid || !take_status_frame(key, frame, length, said, status)) return;
-    if (!heard || said != session) {
+    if (!heard.ever || said != session) {
         session = said;         // a new session: count from the start
         counter = 0;
     }
     robot = status;
-    heard_ms = port_ms();
+    heard.now(port_ms());
     heard_rssi = rssi;
     heard_count++;
-    heard = true;
 }
 
 extern "C" void app_init(void) {
@@ -88,7 +92,7 @@ extern "C" void app_init(void) {
 
 extern "C" void app_tick(void) {
     const uint32_t now = port_ms();
-    const bool linked = heard && now - heard_ms < 3000;
+    const bool linked = heard.within(now, 3000);
 
     RemoteInputs in;
     in.now_ms = now;
@@ -101,11 +105,13 @@ extern "C" void app_tick(void) {
 
     // On the air: listening all the time until the robot is heard, then a fifth
     // of the time (its status comes ten times a second; one in a second is
-    // enough here, and listening is what costs the cell); the heartbeat every
-    // 20 ms once the robot has given the session number to make it with.
+    // enough here, and listening is what costs the cell), and all the time
+    // again when none has come for two seconds: the session number is to be
+    // had before the one in use runs out. The heartbeat every 20 ms once the
+    // robot has given the session number to make it with.
     const bool radio = pairing.valid && out.radio_on;
-    const int listen = !radio ? 0 : linked ? 1
-                                           : 2;
+    const int listen = !radio ? 0 : heard.within(now, listen_hard_ms) ? 1
+                                                                      : 2;
     if (listen != listening) {
         if (listen == 0) {
             port_radio_listen(nullptr, 0, 0);

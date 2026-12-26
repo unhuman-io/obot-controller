@@ -50,7 +50,7 @@ inline constexpr uint8_t MAIN_SILENT = 1 << 5;      // the radio module does not
 inline constexpr uint8_t RADIO_SILENT = 1 << 6;     // the main controller does not hear the radio module
 inline constexpr uint8_t STOP_WIRING = 1 << 7;      // the remote's red button reads BROKEN
 // with any of these the motor bus stays off
-inline constexpr uint8_t BLOCKING = BATTERY_LOW | BATTERY_HIGH | BUS | MAIN_SILENT | RADIO_SILENT;
+inline constexpr uint8_t BLOCKING = BATTERY_LOW | BATTERY_HIGH | BUS | MONITOR | MAIN_SILENT | RADIO_SILENT;
 }
 
 struct RobotStatus {
@@ -154,11 +154,12 @@ constexpr RemoteStatus unpack_remote_status(const uint8_t*& at) {
 //
 //     a letter for the kind of frame | the session number | the frame before its code
 //
-// The session number is a random number the controller makes for each
-// connection and sends with its status; the remote has to use it. So a frame
-// recorded yesterday, or a minute ago, is worth nothing: its code was made
-// with another session number. Within a session the remote counts its frames
-// and the controller takes none that does not count upwards.
+// The session number is a random number the controller sends with its status,
+// and a new one every few seconds (Sessions, below); the remote has to use the
+// newest that it has heard. So a frame recorded yesterday, or a minute ago, is
+// worth nothing: its code was made with another session number. Within a
+// session the remote counts its frames and the controller takes none that
+// does not count upwards. 0 is no session: nothing is taken for it.
 //
 //   Heartbeat   counter (4) | RemoteStatus (5) | code (8)        17 bytes, remote -> controller
 //   StatusFrame session (4) | RobotStatus (10) | code (4)        18 bytes, controller -> remote
@@ -210,6 +211,53 @@ constexpr bool take_heartbeat(const Aes128& key, uint32_t session, uint32_t& las
     status = unpack_remote_status(at);
     return true;
 }
+
+// The controller's session numbers. A heartbeat is taken by when it comes, not by when it
+// was made, so within one session somebody who keeps the remote's frames back could feed them
+// in later, when the red button is in already. Therefore a session is short: every
+// session_period_ms there is a new one, and the one before it stays good until the remote is
+// heard with the new one, for one more period at the most. A heartbeat is at the most two
+// periods old that way. The remote has to hear a status in every period (remote_app.cpp
+// listens all the time when it has heard none for a while).
+inline constexpr uint32_t session_period_ms = 5000;
+
+struct Sessions {
+    uint32_t current = 0, previous = 0;     // 0: none
+    uint32_t last_counter = 0, previous_counter = 0;
+    uint32_t since = 0;                     // when `current` began
+
+    // `random` is a fresh random number each time. After start() nothing from before is taken.
+    constexpr void start(uint32_t random, uint32_t now_ms) {
+        previous = 0;
+        begin(random, now_ms);
+    }
+    constexpr void next(uint32_t random, uint32_t now_ms) {
+        previous = current;
+        previous_counter = last_counter;
+        begin(random, now_ms);
+    }
+    // no random number to be had: no session, and nothing is taken until there is one
+    constexpr void none(uint32_t now_ms) {
+        current = previous = 0;
+        since = now_ms;
+    }
+    constexpr bool due(uint32_t now_ms) const { return current == 0 || now_ms - since >= session_period_ms; }
+
+    constexpr bool take(const Aes128& key, const uint8_t* frame, std::size_t length, RemoteStatus& status) {
+        if (current != 0 && take_heartbeat(key, current, last_counter, frame, length, status)) {
+            previous = 0;                   // the remote has the new one
+            return true;
+        }
+        return previous != 0 && take_heartbeat(key, previous, previous_counter, frame, length, status);
+    }
+
+ private:
+    constexpr void begin(uint32_t random, uint32_t now_ms) {
+        current = random != 0 && random != previous ? random : ~previous | 1;      // never 0, never the one before
+        last_counter = 0;
+        since = now_ms;
+    }
+};
 
 constexpr void make_status_frame(const Aes128& key, uint32_t session, const RobotStatus& status, uint8_t* frame) {
     uint8_t* at = frame;

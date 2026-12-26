@@ -106,7 +106,8 @@ struct DockBoard {
 
     // A frame from the dock. Returns the length of the answer in `frame` (0: none).
     //   `have`      what is stored; replaced when `changed` comes back true (to be stored then)
-    //   `random`    16 fresh random bytes, used if a key has to be made
+    //   `random`    16 fresh random bytes, used if a key has to be made. nullptr: there are none,
+    //               and no key is made (the remote says HELLO again)
     //   `docked`    a remote said HELLO      `wants_charge`  ... and that its cell wants charging
     constexpr std::size_t receive(uint8_t kind, const uint8_t* payload, std::size_t length, const uint8_t* own, const uint8_t* random,
                                   Pairing& have, bool& changed, bool& docked, bool& wants_charge, uint8_t* frame) {
@@ -119,6 +120,7 @@ struct DockBoard {
                 pairing_proof(have.key, payload, own, proof);
                 if (same_bytes(payload, have.peer, 6) && same_bytes(proof, payload + 6, 4)) return dock_frame(dock_kind_known, nullptr, 0, frame);
             }
+            if (random == nullptr) return 0;
             offered.valid = true;
             uint8_t key_payload[dock_key_size];
             for (int k = 0; k < 6; k++) {

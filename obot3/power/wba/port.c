@@ -67,12 +67,16 @@ void port_allow_stop(bool allow) {
     UTIL_LPM_SetMaxMode(1U << CFG_LPM_APP, allow ? UTIL_LPM_MAX_MODE : UTIL_LPM_SLEEP_MODE);
 }
 
-uint32_t port_random(void) {
-    uint8_t bytes[8] = {0};
-    uint32_t value;
-    hci_le_rand(bytes);
-    memcpy(&value, bytes, sizeof value);
-    return value;
+bool port_random(uint32_t* value) {
+    uint8_t bytes[8];
+    *value = 0;
+    for (int tries = 0; tries < 3; tries++) {
+        if (hci_le_rand(bytes) == BLE_STATUS_SUCCESS) {
+            memcpy(value, bytes, sizeof *value);
+            return true;
+        }
+    }
+    return false;
 }
 
 // With -nostartfiles (the llvm build) the C library's start-up still calls these

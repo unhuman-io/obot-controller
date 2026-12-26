@@ -221,6 +221,21 @@ def self_test():
     assert remote_says(1.52, presses=9) and robot.state == PAUSED           # presses while it was not heard do not count
     line, shown = robot.line(1.52)
     assert line == "remote: button OUT, pause presses 9, cell 3900 mV (level 4), -50 dBm  ->  robot PAUSE", line
+    # a new session every few seconds: the one before is good until the remote is heard with the new one
+    second = robot.session
+    now = 1.52
+    while now < 1.40 + SESSION_PERIOD_S - 0.05:                             # (the session began at 1.40)
+        now += 0.02
+        assert remote_says(now, presses=9) and robot.session == second
+    now = 1.40 + SESSION_PERIOD_S
+    held = make_heartbeat(key, second, count[0] + 1, STOP_RUN, 9, 4 << 4, 3900)     # one that somebody keeps for later
+    now += 0.02
+    assert remote_says(now, presses=9) and robot.session != second and robot.previous == second
+    third, old_count = robot.session, count[0]
+    assert robot.heard(make_heartbeat(key, second, old_count + 2, STOP_RUN, 9, 4 << 4, 3900), -50, now + 0.02)  # not heard of it yet
+    count[0] = 0
+    assert remote_says(now + 0.04, presses=9) and robot.session == third and robot.previous == 0 and robot.state == PAUSED
+    assert not robot.heard(held, -50, now + 0.06)                           # the old session is over
     print("self-test passed")
 
 
@@ -398,6 +413,7 @@ def address_text(address):
 
 # ---- the robot's end ---------------------------------------------------------------------------------------
 HEARTBEAT_TIMEOUT_S = 0.3   # as the board: the remote says where its button is 50 times a second
+SESSION_PERIOD_S = 5.0      # as the board (session_period_ms)
 
 
 def describe(remote):
@@ -410,11 +426,14 @@ class Robot:
     """What the board decides, in small (ControllerLogic has all of it): no remote, or its red
     button in, is STOP and takes RUN away; the button out is PAUSE until PAUSE is pressed, and each
     press after that toggles PAUSE and RUN. And the session: a random number in every status frame
-    that the remote has to make its heartbeats with."""
+    that the remote has to make its heartbeats with, a new one every SESSION_PERIOD_S, with the one
+    before it good until the remote is heard with the new one, for one more period at the most."""
 
     def __init__(self, key, now):
         self.key = key
         self.session, self.last_counter, self.session_since = self.new_session(), 0, now
+        self.previous, self.previous_counter = 0, 0     # the session before, 0: none
+        self.silent = False
         self.heard_at = None        # when the last good heartbeat came
         self.remote = None          # what it said
         self.rssi = 0
@@ -422,9 +441,12 @@ class Robot:
         self.state, self.faults = STOPPED, 0
         self.taken = 0
 
-    @staticmethod
-    def new_session():
-        return struct.unpack("<I", os.urandom(4))[0]
+    def new_session(self):
+        """never 0, which is no session, and never the one before"""
+        while True:
+            session = struct.unpack("<I", os.urandom(4))[0]
+            if session not in (0, getattr(self, "session", 0)):
+                return session
 
     def fresh(self, now):
         return self.heard_at is not None and now - self.heard_at < HEARTBEAT_TIMEOUT_S
@@ -432,9 +454,14 @@ class Robot:
     def heard(self, frame, rssi, now):
         """A frame from the air; True if it was a heartbeat of our remote, for this session, and new"""
         taken = take_heartbeat(self.key, self.session, self.last_counter, frame)
+        if taken is not None:
+            self.last_counter, self.previous = taken["counter"], 0     # the remote has the new one
+        elif self.previous != 0:
+            taken = take_heartbeat(self.key, self.previous, self.previous_counter, frame)
+            if taken is not None:
+                self.previous_counter = taken["counter"]
         if taken is None:
             return False
-        self.last_counter = taken["counter"]
         self.remote, self.heard_at, self.rssi = taken, now, rssi
         self.taken += 1
         return True
@@ -454,10 +481,18 @@ class Robot:
             if pressed:
                 self.paused = not self.paused
             self.state = PAUSED if self.paused else RUNNING
-        # One new session number when the remote has been silent for a second: what was recorded
-        # before is then worth nothing, and a remote that started again and counts from 1 is taken
-        if self.heard_at is not None and now - self.heard_at > 1.0 and self.session_since < self.heard_at:
+        # A new session number every few seconds, with the one before still good for a remote that
+        # has not heard of it yet: a heartbeat that somebody kept back is soon worth nothing. And one
+        # at once, with nothing from before, when the remote has been silent for a second: a remote
+        # that started again and counts from 1 is taken
+        silent = self.heard_at is not None and now - self.heard_at > 1.0
+        if silent and not self.silent:
             self.session, self.last_counter, self.session_since = self.new_session(), 0, now
+            self.previous = 0
+        elif now - self.session_since >= SESSION_PERIOD_S:
+            self.previous, self.previous_counter = self.session, self.last_counter
+            self.session, self.last_counter, self.session_since = self.new_session(), 0, now
+        self.silent = silent
 
     def status_frame(self, now, battery_cv):
         fresh = self.fresh(now)

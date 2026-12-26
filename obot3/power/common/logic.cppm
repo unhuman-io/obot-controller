@@ -27,6 +27,25 @@ inline constexpr uint32_t stop_broken_ms = 200;         // contacts that disagre
 inline constexpr uint32_t remote_awake_ms = 30000;      // the remote's radio after the last press, with no robot to talk to
 inline constexpr uint32_t power_request_ms = 5000;      // how long a held PAUSE is said to the robot
 
+// When something was heard last, for "is that less than so many ms ago". The clock wraps
+// after 49.7 days, and what was heard once would look new again then: asked at least once a
+// day, which every user here does many times a second or twice a second asleep, this forgets
+// what is older than that.
+inline constexpr uint32_t heard_forget_ms = 24 * 3600 * 1000;
+struct Heard {
+    bool ever = false;
+    uint32_t at = 0;
+    constexpr void now(uint32_t now_ms) {
+        ever = true;
+        at = now_ms;
+    }
+    constexpr void forget() { ever = false; }
+    constexpr bool within(uint32_t now_ms, uint32_t timeout_ms) {
+        if (ever && now_ms - at >= heard_forget_ms) ever = false;
+        return ever && now_ms - at < timeout_ms;
+    }
+};
+
 // A push button: debounced, and told apart by how long it was held. SHORT
 // comes when it is let go, LONG as soon as it has been down long enough (and
 // then no SHORT follows).
@@ -246,8 +265,9 @@ struct ControllerLogic {
 // It measures, switches the computer's 12 V output, and is one of the two
 // that have to agree before the motor bus is on: it drives the bus eFuse's
 // enable high only while the radio module, which it must have heard from in
-// the last radio_timeout_ms, allows it and the battery is in range. The radio
-// module can pull the same line low by itself.
+// the last radio_timeout_ms, allows it and the battery is in range, which it
+// can only say while the power monitors answer. The radio module can pull the
+// same line low by itself.
 inline constexpr uint32_t radio_timeout_ms = 300;       // the radio module reports 20 a second
 inline constexpr uint32_t settle_ms = 500;              // an eFuse told to switch on has this long to say "good"
 // The pack is 10 lithium cells in series: 32 V at its output when empty, 42 V full (obot-cad
@@ -294,7 +314,7 @@ struct MainLogic {
         }
         uint8_t faults = 0;
         if (!in.monitors_ok) {
-            faults |= fault::MONITOR;       // no voltage to judge by: the limits below keep what they said last
+            faults |= fault::MONITOR;       // no voltage to judge by: the limits below keep what they said last, and the bus is off
         } else {
             battery_low = in.battery_cv < (battery_low ? battery_low_clear_cv : battery_low_cv);
             battery_high = in.battery_cv > (battery_high ? battery_high_clear_cv : battery_high_cv);
@@ -305,7 +325,7 @@ struct MainLogic {
         if (battery_high) faults |= fault::BATTERY_HIGH;
         if (!in.radio_fresh) faults |= fault::RADIO_SILENT;
 
-        const bool enable = in.radio_fresh && in.radio.allow_bus && !battery_low && !battery_high;
+        const bool enable = in.radio_fresh && in.radio.allow_bus && in.monitors_ok && !battery_low && !battery_high;
         if (enable != bus_enable) {
             bus_enable = enable;
             bus_since = in.now_ms;

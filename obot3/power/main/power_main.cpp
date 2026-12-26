@@ -48,8 +48,7 @@ void link_isr() {
 }
 
 static RadioReport radio;
-static uint32_t radio_heard_ms;
-static bool radio_heard;
+static Heard radio_heard;
 
 static void link_poll() {
     static LinkReceiver receiver;
@@ -58,8 +57,7 @@ static void link_poll() {
         if (!receiver.put(byte)) continue;
         if (receiver.kind() == link_kind_radio && receiver.length() == radio_report_size) {
             radio = unpack_radio_report(receiver.payload());
-            radio_heard_ms = now_ms;
-            radio_heard = true;
+            radio_heard.now(now_ms);
         } else if (receiver.kind() == BOOTLOADER_SERIAL_REPLY) {
             // from the radio processor, or from the remote behind it: to the host, as a reply of this node's
             can_write<power_can_init>(power_can_address | 3u << 7, receiver.payload(), receiver.length());
@@ -136,7 +134,7 @@ GlobalTask<void, 2, 256> control_task(CycleScheduler& sched) {
                                                                                                                             : milli / 10); };
         MainInputs in;
         in.now_ms = now_ms;
-        in.radio_fresh = radio_heard && now_ms - radio_heard_ms < radio_timeout_ms;
+        in.radio_fresh = radio_heard.within(now_ms, radio_timeout_ms);
         in.radio = radio;
         in.monitors_ok = measured.monitor_ok[0] && measured.monitor_ok[1] && measured.monitor_ok[2];
         in.battery_cv = static_cast<uint16_t>(measured.mv[0] / 10);

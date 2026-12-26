@@ -34,16 +34,14 @@ Aes128 key;
 uint8_t own_address[6];
 
 // what the remote said last, and when
-uint32_t session, last_counter;
+Sessions sessions;
 RemoteStatus remote;
-uint32_t heard_ms, session_ms;
-bool heard;
+Heard heard;
 
 // the main controller
 LinkReceiver from_main;
 MainReport main_report;
-uint32_t main_ms;
-bool main_heard;
+Heard main_heard;
 
 // the dock
 LinkReceiver from_dock;
@@ -55,10 +53,16 @@ uint16_t battery_cv;
 uint32_t measured_ms, reported_ms, sent_ms;
 int listening = -1;             // 0 not, 1 a window a second, 2 all the time
 
-void new_session() {
-    session = port_random();
-    last_counter = 0;
-    session_ms = port_ms();
+// `fresh`: nothing of the sessions before is taken any more
+void new_session(bool fresh) {
+    uint32_t random;
+    if (!port_random(&random)) {
+        sessions.none(port_ms());       // and with it no heartbeat is taken: tried again at the next tick
+    } else if (fresh) {
+        sessions.start(random, port_ms());
+    } else {
+        sessions.next(random, port_ms());
+    }
 }
 
 void pairing_changed() {
@@ -70,8 +74,8 @@ void pairing_changed() {
     listening = -1;
     store_write(record, sizeof record);
     if (pairing.valid) key.set_key(pairing.key);
-    heard = false;
-    new_session();
+    heard.forget();
+    new_session(true);
 }
 
 // Requests of obot3/bootloader/bootloader_protocol.h, which the main controller passes on from the
@@ -118,12 +122,15 @@ void dock_poll(uint32_t now) {
         }
         if (from_dock.kind() == BOOTLOADER_SERIAL_REQUEST) continue;
         uint8_t random[16], reply[link_frame_max];
+        bool random_ok = true;          // a key is made of random bytes or not at all
         for (int k = 0; k < 4; k++) {
-            const uint32_t word = port_random();
+            uint32_t word;
+            random_ok = port_random(&word) && random_ok;
             std::memcpy(random + 4 * k, &word, 4);
         }
         bool changed, docked, wants;
-        const std::size_t length = dock.receive(from_dock.kind(), from_dock.payload(), from_dock.length(), own_address, random, pairing, changed, docked, wants, reply);
+        const std::size_t length = dock.receive(from_dock.kind(), from_dock.payload(), from_dock.length(), own_address, random_ok ? random : nullptr, pairing, changed, docked,
+                                                wants, reply);
         if (docked) {
             dock_seen = true;
             dock_wants_charge = wants;
@@ -146,10 +153,9 @@ extern "C" void USART1_IRQHandler(void) { board.dock_wire.interrupt(); }
 
 extern "C" void app_radio_received(const uint8_t* frame, uint8_t length, int8_t) {
     RemoteStatus status;
-    if (!pairing.valid || !take_heartbeat(key, session, last_counter, frame, length, status)) return;
+    if (!pairing.valid || !sessions.take(key, frame, length, status)) return;
     remote = status;
-    heard_ms = port_ms();
-    heard = true;
+    heard.now(port_ms());
 }
 
 extern "C" void app_init(void) {
@@ -160,7 +166,7 @@ extern "C" void app_init(void) {
     port_radio_address(own_address);
     if (store_read(record, sizeof record)) pairing = unpack_pairing(record);
     if (pairing.valid) key.set_key(pairing.key);
-    new_session();
+    new_session(true);
     port_tick_period(20);
 }
 
@@ -171,8 +177,7 @@ extern "C" void app_tick(void) {
         if (!from_main.put(byte)) continue;
         if (from_main.kind() == link_kind_main && from_main.length() == main_report_size) {
             main_report = unpack_main_report(from_main.payload());
-            main_ms = now;
-            main_heard = true;
+            main_heard.now(now);
         } else if (from_main.kind() == BOOTLOADER_SERIAL_REQUEST) {
             boot_request(from_main.payload(), from_main.length(), now);
         }
@@ -187,9 +192,9 @@ extern "C" void app_tick(void) {
     in.now_ms = now;
     in.power_button = !board.power_button.read();
     in.pair_button = !board.pair_button.read();
-    in.remote_fresh = heard && now - heard_ms < heartbeat_timeout_ms;
+    in.remote_fresh = heard.within(now, heartbeat_timeout_ms);
     in.remote = remote;
-    in.main_fresh = main_heard && now - main_ms < main_timeout_ms;
+    in.main_fresh = main_heard.within(now, main_timeout_ms);
     in.main = main_report;
     in.dock_charge_wanted = dock_wants_charge;
     in.battery_cv = battery_cv;
@@ -202,10 +207,18 @@ extern "C" void app_tick(void) {
         pairing = Pairing{};
         pairing_changed();
     }
-    // One new session number when the remote has been silent for a second
-    // (see power.messages): what was recorded before is then worth nothing, and
-    // a remote that started again and counts from 1 is taken again.
-    if (heard && now - heard_ms > 1000 && session_ms - heard_ms > 0x80000000u) new_session();
+    // The session number (see power.messages): a new one every few seconds, with the one before
+    // still good for the remote that has not heard of it yet. And one new one at once, with
+    // nothing from before taken, when the remote has been silent for a second: a remote that
+    // started again and counts from 1 is taken again.
+    static bool silent;
+    const bool silent_now = heard.ever && now - heard.at > 1000;
+    if (silent_now && !silent) {
+        new_session(true);
+    } else if (sessions.due(now)) {
+        new_session(false);
+    }
+    silent = silent_now;
 
     const bool on = out.converters_on;
     if (on && out.tell_main && now - reported_ms >= 50) {       // to the main controller, 20 a second
@@ -229,7 +242,7 @@ extern "C" void app_tick(void) {
     }
     if (pairing.valid && now - sent_ms >= (on ? 100u : 1000u)) {
         uint8_t frame[status_frame_size];
-        make_status_frame(key, session, out.status, frame);
+        make_status_frame(key, sessions.current, out.status, frame);
         port_radio_send(frame, sizeof frame, on ? 100 : 1000);
         sent_ms = now;
     }

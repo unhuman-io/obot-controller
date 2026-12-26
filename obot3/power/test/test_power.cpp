@@ -165,6 +165,58 @@ static void test_messages() {
     CHECK(take_heartbeat(key, 0x1234, last, frame, sizeof frame, got));
     CHECK(heartbeat_size <= 20 && status_frame_size <= 20);
 
+    // The board's sessions: a new one every few seconds, the one before it good until the remote is
+    // heard with the new one, and for one more period at the most
+    {
+        Sessions s;
+        uint8_t beat[heartbeat_size];
+        const auto says = [&](uint32_t session, uint32_t counter) {
+            make_heartbeat(key, session, counter, remote, beat);
+            return s.take(key, beat, sizeof beat, got);
+        };
+        CHECK(s.due(0) && !says(0, 1));                         // none yet, and 0 is none
+        s.start(0x1111, 100);
+        CHECK(!s.due(100 + session_period_ms - 1) && s.due(100 + session_period_ms));
+        CHECK(says(0x1111, 1) && says(0x1111, 2) && !says(0x1111, 2) && !says(0, 3));
+        make_heartbeat(key, 0x1111, 3, remote, beat);
+        uint8_t held[heartbeat_size];                           // one that somebody keeps for later
+        for (std::size_t k = 0; k < sizeof held; k++) held[k] = beat[k];
+        s.next(0x2222, 5100);
+        CHECK(s.current == 0x2222 && says(0x1111, 4));          // the remote has not heard of the new one yet
+        CHECK(says(0x2222, 1));                                 // now it has: the old one is over,
+        CHECK(!s.take(key, held, sizeof held, got) && !says(0x1111, 5));    // and what was kept of it is worth nothing
+        CHECK(says(0x2222, 2));
+        s.next(0x3333, 10100);
+        s.next(0x4444, 15100);                                  // two periods without the remote: nothing of 0x2222
+        CHECK(!says(0x2222, 3) && says(0x3333, 1) && says(0x4444, 1) && !says(0x3333, 2));
+        s.next(0x5555, 20100);
+        s.start(0x6666, 20200);                                 // after silence: nothing from before
+        CHECK(!says(0x5555, 1) && !says(0x4444, 2) && says(0x6666, 1));
+        s.next(0, 25200);                                       // a random number that is 0, or the one before again
+        CHECK(s.current != 0 && s.current != 0x6666);
+        s.next(s.current, 30200);
+        CHECK(s.current != 0 && s.current != s.previous);
+        s.none(30300);                                          // no random number to be had
+        CHECK(s.due(30300) && !says(0, 1) && !says(0x6666, 2));
+    }
+
+    // heard less than so long ago, also when the clock of milliseconds has gone round since
+    {
+        Heard h;
+        CHECK(!h.within(5, 300));
+        h.now(1000);
+        CHECK(h.within(1000, 300) && h.within(1299, 300) && !h.within(1300, 300) && h.ever);
+        bool again = false, same_reading = false;
+        for (uint64_t ms = 1300; ms < (1ull << 32) + 2000; ms += 500) {     // asked twice a second for 50 days
+            const uint32_t t = static_cast<uint32_t>(ms);
+            same_reading |= ms > (1ull << 32) && t >= 1000 && t < 1300;     // the clock reads as it did then
+            again |= h.within(t, 300);
+        }
+        CHECK(same_reading && !again && !h.ever);
+        h.now(0xFFFFFF00u);                                                 // across the wrap
+        CHECK(h.within(0x20, 300) && !h.within(0x30, 300));
+    }
+
     uint8_t status[status_frame_size];
     make_status_frame(key, 0xCAFE0001, robot, status);
     uint32_t session = 0;
@@ -571,11 +623,17 @@ static void test_main_controller() {
     CHECK(logic.update(in).bus_enable);
     in.battery_cv = 3800;
     CHECK(logic.update(in).bus_enable);
-    // a monitor that does not answer: said, and the limits keep what they knew
+    // a monitor that does not answer: said, the bus is off without a voltage to judge by, and the
+    // limits keep what they knew
     in.monitors_ok = false;
     in.battery_cv = 0;
     out = logic.update(in);
-    CHECK(out.bus_enable && out.report.faults == fault::MONITOR);
+    CHECK(!out.bus_enable && out.report.faults == fault::MONITOR);
+    CHECK((fault::BLOCKING & fault::MONITOR) != 0);
+    in.monitors_ok = true;
+    in.battery_cv = 3800;
+    out = logic.update(in);
+    CHECK(out.bus_enable && out.report.faults == 0);
 
     // The controller starts again with the computer's supply on (the board found the output's
     // enable still high): it stays on while the radio module is silent, then follows it
@@ -637,6 +695,9 @@ static void test_dock() {
     // never paired: HELLO, KEY, TAKEN, and both have the same key
     std::size_t n = remote.hello(remote_has, remote_address, true, frame);
     CHECK(n == 3 + dock_hello_size + 2 && deliver(to_board, frame, n));
+    // (without random bytes no key is made: the remote is on the dock, and says HELLO again)
+    n = board.receive(to_board.kind(), to_board.payload(), to_board.length(), board_address, nullptr, board_has, changed, docked, wants, reply);
+    CHECK(n == 0 && docked && wants && !changed && !board.offered.valid);
     n = board.receive(to_board.kind(), to_board.payload(), to_board.length(), board_address, random, board_has, changed, docked, wants, reply);
     CHECK(n == 3 + dock_key_size + 2 && docked && wants && !changed && !board_has.valid);
     CHECK(deliver(to_remote, reply, n));

@@ -48,8 +48,9 @@ by gcc and by clang, and has never met a board. `Open points` below lists what w
   eFuse's enable only while an authenticated message from the paired remote, saying its red
   button is out, is less than 300 ms old; the main controller drives the same line high only
   while the radio processor, heard in the last 300 ms, allows it and the battery is in range. So a
-  remote that is out of range, flat or broken, a wire off the red button, either processor
-  hanging (the main controller has a watchdog; a processor in reset drives nothing): bus off.
+  remote that is out of range, flat or broken, a wire off the red button, a power monitor that
+  does not answer (no voltage to judge by), either processor hanging (the main controller has a
+  watchdog; a processor in reset drives nothing): bus off.
 - **Pause.** After anything that took the bus away the robot is *paused*: letting the red button
   out powers the motors, it does not make them move. PAUSE on the remote toggles it. Pause is a
   bit in the status frame on the CAN bus; the bus stays powered.
@@ -75,12 +76,18 @@ listens only for the other's address (the link layer's accept list):
 - board: its status every 100 ms (every second while off): a session number, the robot's state.
 
 Every frame ends in a CMAC (AES-128) with the key from the dock. The session number is a random
-number of the board's, renewed when the remote has been silent for a second; the remote has to
-use it and to count upwards within it. A frame recorded earlier is therefore worth nothing
-(`common/messages.cppm`).
+number of the board's, a new one every 5 s and at once when the remote has been silent for a
+second; the remote has to use the newest that it has heard and to count upwards within it. The
+one before stays good until the remote is heard with the new one, for 5 s more at the most. A
+frame recorded earlier is therefore worth nothing, and one that somebody keeps back to send it
+later, when the red button is in, is worth nothing after 10 s at the most (`Sessions` in
+`common/messages.cppm`). Without a random number from the radio's generator there is no session
+and no new key: nothing is taken until there is one.
 
 Listening is what costs: the board listens all the time while the robot is on and 3 % of the
-time while it is off; the remote all the time until it hears the robot and then a fifth of it.
+time while it is off; the remote all the time until it hears the robot and then a fifth of it,
+and all the time again when it has heard no status for 2 s, so that it has the next session
+number in time. How often that is on the air is not measured yet.
 
 ## Layout
 
@@ -204,7 +211,7 @@ advertisement, which is the check for a card that runs `beacon`.
 
 Its rules are the board's (`ControllerLogic`), the part of them that needs no board: the red
 button out is PAUSE, a press toggles, the button in or silence for 300 ms is STOP, a new session
-number after a second of silence. It is always "on": PAUSE held is shown and nothing more.
+number every 5 s and after a second of silence. It is always "on": PAUSE held is shown and nothing more.
 The frames are the same bytes as the firmware's: both tests make the same two and compare them
 with the same hex strings.
 

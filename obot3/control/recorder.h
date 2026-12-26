@@ -43,6 +43,7 @@ struct Recorder {
         for (uint32_t i = 0; i < c.channels; i++) {
             if (!readable(c.address[i])) return false;
         }
+        run_ = c;               // what was checked: the host can write the config again while this runs
         count = 0;
         at_ = 0;
         wait_ = c.lead;
@@ -64,16 +65,17 @@ struct Recorder {
             wait_ = wait_ - 1;
             return;
         }
-        wait_ = config.decimation - 1;
+        wait_ = run_.decimation - 1;
         uint32_t at = at_;
-        for (uint32_t i = 0; i < config.channels; i++) buffer[at++] = *config.address[i];
+        for (uint32_t i = 0; i < run_.channels; i++) buffer[at++] = *run_.address[i];
         at_ = at;
         count = count + 1;
-        if (count >= config.samples) state = DONE;
+        if (count >= run_.samples) state = DONE;
     }
 
  private:
     uint32_t at_ = 0, wait_ = 0;
+    Config run_{};              // the config of the recording that runs
 };
 
 // The test signal: +-amplitude around the offset. It is on for as long as the

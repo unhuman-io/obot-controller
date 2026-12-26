@@ -59,7 +59,9 @@ float winding_update(const FastLoopStatus& s, const obot::MotorCommand& command)
                            .bus_voltage = s.measured.vbus,
                            .controlled = (command.mode_desired == obot::VELOCITY || command.mode_desired == obot::POSITION) && supervisor.phase == SupervisorPhase::RUN && !supervisor.fault &&
                                          !(recorder.active() && excitation.config.axis != Excitation::NONE),    // not on top of a test signal
-                           .automatic = !recorder.active()});
+                           // not into a recording. One that only waits for its trigger is none: at a start the
+                           // recorder waits for an alignment, which a board with a stored zero never makes
+                           .automatic = !recorder.running()});
 }
 
 // How far off the electrical zero is, while the motor turns
@@ -118,6 +120,7 @@ struct BoardControllerPolicy : MotorControllerPolicy<controller_param, 1.f / mai
         // The controllers know what is left of the current, so that the velocity's integral doesn't go on beyond it
         const float current_limit = board_config.winding.current_limit != 0 ? winding.current_limit(board_temperature) : control_infinity;
         Controllers::velocity_controller.pid().output_limit_ = current_limit;
+        Controllers::position_controller.pid().output_limit_ = current_limit;
         auto foc = Controllers::update(s);
         if (const float probe = winding_update(s.fast_loop, SupervisedCommand::command); probe != 0 && foc.foc.mode == FOCMode::CURRENT) foc.foc.i_d += probe;
         zero_check_update(s.fast_loop);

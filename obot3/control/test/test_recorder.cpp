@@ -76,6 +76,15 @@ int main() {
     for (counter = 0; counter < Recorder::words + 100; counter++) recorder.step();
     CHECK(recorder.buffer[0] == 0 && recorder.buffer[Recorder::words - 1] == Recorder::words - 1 && recorder.count == Recorder::words);
 
+    // a config that is written while it runs is for the next start: this one ends where it was to end
+    c = {.channels = 8, .decimation = 1, .samples = Recorder::words / 8};
+    for (auto& address : c.address) address = reinterpret_cast<Recorder::Word*>(&counter);
+    CHECK(recorder.start(all));
+    for (counter = 0; counter < 100; counter++) recorder.step();
+    c = {.channels = 1, .decimation = 1, .samples = Recorder::words, .address = {nullptr}};
+    for (; counter < Recorder::words + 100; counter++) recorder.step();
+    CHECK(recorder.state == Recorder::DONE && recorder.count == Recorder::words / 8 && recorder.buffer[Recorder::words - 1] == Recorder::words / 8 - 1);
+
     // waiting for its trigger it is active, so that the first sample is one of then
     c.on_trigger = 1;
     CHECK(recorder.start(all) && recorder.active() && !recorder.running());

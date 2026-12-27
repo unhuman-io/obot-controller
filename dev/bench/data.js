@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798406939726,
+  "lastUpdate": 1798407379853,
   "repoUrl": "https://github.com/unhuman-io/obot-controller",
   "entries": {
     "Benchmark": [
@@ -193788,6 +193788,138 @@ window.BENCHMARK_DATA = {
             "name": "Benchmarkcurrent_gain_1800Hz",
             "value": 0.6108,
             "unit": "A/A",
+            "extra": "0 times"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "bfdab159927bfd918f6496398d7c063f08593975",
+          "message": "power: the review's findings\n\n- Random numbers are checked: without one from the radio's generator there is\n  no session, so no heartbeat is taken, and no key is made on the dock. A\n  session number is never 0.\n- \"Heard less than so long ago\" forgets after a day (Heard): with the clock\n  of milliseconds going round after 49.7 days, a remote, a main controller or a\n  radio processor that was heard once looked new again for a moment.\n- A power monitor that does not answer blocks the motor bus: there is no\n  voltage to judge by.\n- A new session number every 5 s (Sessions), with the one before good until\n  the remote is heard with the new one, for one more period at the most: a\n  heartbeat that somebody keeps back to send it later is soon worth nothing.\n  The remote listens all the time when it has heard no status for 2 s.\n  tools/robot_end.py does the same.\n\nPC tests only, as all of this firmware: nothing of it has run on a board, and\nhow often the remote has to listen all the time is not measured.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NmAscZhNC1GVQqebUkzaTW",
+          "timestamp": "2026-12-26T21:04:12Z",
+          "tree_id": "09ed40c75daedac4cb6e475ba80ab60f808c3569",
+          "url": "https://github.com/unhuman-io/obot-controller/commit/bfdab159927bfd918f6496398d7c063f08593975"
+        },
+        "date": 1798407377793,
+        "tool": "go",
+        "benches": [
+          {
+            "name": "Benchmarkmax_fast_loop_cycles",
+            "value": 790,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_fast_loop_period",
+            "value": 3400,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_cycles",
+            "value": 2270,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmax_main_loop_period",
+            "value": 17000,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_cycles",
+            "value": 2313.85,
+            "unit": "cycles",
+            "extra": "2383 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_period",
+            "value": 3399.43,
+            "unit": "cycles",
+            "extra": "3400 times"
+          },
+          {
+            "name": "Benchmarkmean_fast_loop_cycles",
+            "value": 795.361,
+            "unit": "cycles",
+            "extra": "796 times"
+          },
+          {
+            "name": "Benchmarkmean_main_loop_period",
+            "value": 17000,
+            "unit": "cycles",
+            "extra": "17000 times"
+          },
+          {
+            "name": "Benchmarkprogram_size",
+            "value": 231124,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkparam_size",
+            "value": 6916,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktext_size",
+            "value": 231420,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkdata_size",
+            "value": 8704,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbss_size",
+            "value": 87416,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkstack_used",
+            "value": 2987,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkheap_used",
+            "value": 7708,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkapi_used",
+            "value": 1519,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarktotal_uptime",
+            "value": 35939434,
+            "unit": "bytes",
+            "extra": "0 times"
+          },
+          {
+            "name": "Benchmarkbandwidth",
+            "value": 1153.54126,
+            "unit": "Hz",
             "extra": "0 times"
           }
         ]

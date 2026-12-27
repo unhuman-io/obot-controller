@@ -25,6 +25,7 @@ Checks: >
   -cert-exp42-c,
   -cert-flp30-c,
   -cert-flp37-c,
+  -cert-int09-c,
   -cert-dcl37-c,
   -cert-dcl51-cpp,
   -cert-err33-c,
@@ -34,8 +35,11 @@ Checks: >
   -misc-const-correctness,
   -misc-include-cleaner,
   -misc-non-private-member-variables-in-classes,
+  -misc-redundant-expression,
   -misc-unused-parameters,
   -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  -portability-avoid-pragma-once,
   -performance-enum-size
 # Why these are off:
 #   branch-clone, inc-dec-in-conditions   style
@@ -50,6 +54,10 @@ Checks: >
 #   unused-parameters                a policy that does nothing still has the arguments of one that does
 #   dcl16, flp30                     style
 #   err33, err58, msc32, msc51       the tests' printf, statics and fixed random seeds
+#   redundant-expression             f - f == 0 is the test for a finite number that -ffast-math leaves alone
+#   int09                            an enum of request numbers has a value where the standard's numbers jump
+#   use-internal-linkage             what a module does not export is not seen outside of it already
+#   avoid-pragma-once                the headers here have it
 #   const-correctness, include-cleaner, non-private-member-variables, use-anonymous-namespace, enum-size   style
 WarningsAsErrors: '*'
 # the obot3 headers, and not motorlib's that are included through obot3/..

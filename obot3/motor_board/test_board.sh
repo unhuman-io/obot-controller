@@ -2,15 +2,20 @@
 # A motor_board firmware on a board of the test rack: loaded with the USB
 # bootloader, again through that bootloader, and tested by test_motor_board.py
 #
-#   test_board.sh <kind> <usb path> <firmware without .bin> <load script of other firmware>
+#   test_board.sh <kind> <usb path> <firmware without .bin> <load script of other firmware> [--ubsan]
 #   test_board.sh motor 1-3.1 obot3_motor_enc motor_enc/load_motor_enc.sh
+#   test_board.sh motor 1-3.1 obot3_motor_enc_ubsan motor_enc/load_motor_enc.sh --ubsan
+#
+# --ubsan: the firmware is the one with the undefined behavior sanitizer. The
+# bootloader, which is the same, is not tested again.
 #
 # <firmware>.bin and <firmware>_full.bin are needed. The board is left with
 # the other firmware and ST's bootloader, however this ends.
-if [ $# -ne 4 ]; then
-    sed -n '2,9p' "$0"
+if [ $# -lt 4 ] || [ $# -gt 5 ] || { [ $# -eq 5 ] && [ "$5" != --ubsan ]; }; then
+    sed -n '2,13p' "$0"
     exit 2
 fi
+option=$5
 kind=$1
 path=$2
 image=$(realpath "$3.bin")
@@ -82,7 +87,7 @@ dfu -s 0x08000000:8:leave -U "$tmp/leave"
 runs || fail "the board does not run the firmware"
 motor_util -p "$path" -l
 
-if [ "$kind" == motor ]; then
+if [ "$kind" == motor ] && [ -z "$option" ]; then
     echo "--- the bootloader"
     dfu-util -e -p "$path" > /dev/null 2>&1
     wait_for 10 "DFU: .3293:0101.*Internal Flash" || { dfu-util -l; fail "no bootloader after a detach"; }
@@ -110,4 +115,4 @@ if [ "$kind" == motor ]; then
 fi
 
 echo "--- test"
-python3 "$here/test_motor_board.py" "$kind" "$path" && status=0
+python3 "$here/test_motor_board.py" "$kind" "$path" $option && status=0

@@ -2,6 +2,11 @@
 function(add_obot3_target name device config_dir)
     set(tgt ${name}.elf)
     add_executable(${tgt} main.cpp memcpy.cpp ${ARGN})
+    if(device MATCHES "_ubsan$")
+        # In front of everything that calls them: the toolchain's libc has handlers of
+        # these names too, which the linker would take for the first call that it sees
+        set_property(TARGET ${tgt} PROPERTY SOURCES ubsan/ubsan_handlers.cpp main.cpp memcpy.cpp ${ARGN})
+    endif()
     target_link_libraries(${tgt} PRIVATE ${device})
     target_include_directories(${tgt} PRIVATE . ${config_dir})
     # the control modules are built per target, with its device's flags
@@ -109,8 +114,13 @@ endfunction()
 #   obot3_wheel_left, obot3_wheel_right     the robot's wheels
 #   obot3_motor_enc                         the motor of the test rack
 #   obot3_motor_9                           the iC-PZ of the test rack
+#   obot3_motor_enc_ubsan, obot3_motor_9_ubsan     the last two with the undefined behavior sanitizer
 function(add_motor_board name config)
-    add_obot3_target(${name} device_stm32g474 motor_board/${config} motor_board/motor_board.cpp)
+    set(device device_stm32g474)
+    if(ARGN)
+        set(device ${ARGN})
+    endif()
+    add_obot3_target(${name} ${device} motor_board/${config} motor_board/motor_board.cpp)
     target_include_directories(${name}.elf PRIVATE motor_board)
     target_sources(${name}.elf PRIVATE FILE_SET CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_LIST_DIR} FILES
         usb/usb_control.cppm usb/usb_device.cppm encoder/ichaus.cppm control/supervisor.cppm control/winding.cppm control/zero_check.cppm)
@@ -122,3 +132,36 @@ add_motor_board(obot3_wheel_left wheel_left)
 add_motor_board(obot3_wheel_right wheel_right)
 add_motor_board(obot3_motor_enc motor_enc)
 add_motor_board(obot3_motor_9 motor_9)
+
+# The same device with -fsanitize=undefined, for everything that is linked with
+# it: the device's and the drivers' modules, and the target's own sources. The
+# checks that fail are noted by ubsan/ubsan_handlers.cpp and listed by the text
+# api request "ubsan", see ubsan/ubsan.h. No vptr check: it needs rtti.
+function(add_ubsan_device name device)
+    add_library(${name} OBJECT)
+    get_target_property(modules ${device} CXX_MODULE_SET)
+    get_target_property(module_dirs ${device} CXX_MODULE_DIRS)
+    target_sources(${name} PUBLIC FILE_SET CXX_MODULES BASE_DIRS ${module_dirs} FILES ${modules})
+    foreach(property INTERFACE_LINK_LIBRARIES INTERFACE_INCLUDE_DIRECTORIES INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_OPTIONS INTERFACE_LINK_DEPENDS)
+        get_target_property(value ${device} ${property})
+        if(value)
+            set_property(TARGET ${name} PROPERTY ${property} ${value})
+        endif()
+    endforeach()
+    get_target_property(libraries ${device} INTERFACE_LINK_LIBRARIES)
+    get_target_property(include_dirs ${device} INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(options ${device} INTERFACE_COMPILE_OPTIONS)
+    target_link_libraries(${name} PRIVATE ${libraries})
+    target_include_directories(${name} PRIVATE ${include_dirs})
+    target_compile_options(${name} PRIVATE ${options})
+    target_compile_options(${name} PUBLIC -fsanitize=undefined -fno-sanitize=vptr
+        $<$<CXX_COMPILER_ID:Clang>:-fno-sanitize=function>)
+    target_compile_definitions(${name} PUBLIC OBOT3_UBSAN=1)
+endfunction()
+# With clang only: gcc 15 stops with an internal error on a module that has the sanitizer on
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_ubsan_device(device_stm32g474_ubsan device_stm32g474)
+    set_source_files_properties(ubsan/ubsan_handlers.cpp PROPERTIES COMPILE_OPTIONS -fno-sanitize=all)
+    add_motor_board(obot3_motor_enc_ubsan motor_enc device_stm32g474_ubsan)
+    add_motor_board(obot3_motor_9_ubsan motor_9 device_stm32g474_ubsan)
+endif()

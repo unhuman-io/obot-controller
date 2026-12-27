@@ -111,6 +111,12 @@ jobs:
         git config --global --add safe.directory '*'
         cmake --preset ${{ matrix.toolchain }}
         cmake --build --preset ${{ matrix.toolchain }} -t obot3_tmotor_driver.elf -t obot3_tmotor_driver_release.elf -t obot3_bootloader.elf -t obot3_usb_board.elf -t obot3_wheel_left.elf -t obot3_wheel_right.elf -t obot3_motor_enc.elf -t obot3_motor_9.elf -t obot3_usb_bootloader.elf
+    - name: cmake obot3 with the undefined behavior sanitizer
+      # for the test rack, see obot3/ubsan/ubsan.h. gcc 15 does not build it.
+      if: matrix.toolchain == 'llvm'
+      run: |
+        cmake --build --preset ${{ matrix.toolchain }} -t obot3_motor_enc_ubsan.elf -t obot3_motor_9_ubsan.elf
+        size build/${{ matrix.toolchain }}/obot3/obot3_motor_enc.elf build/${{ matrix.toolchain }}/obot3/obot3_motor_enc_ubsan.elf
     - name: Archive obot3 tmotor_driver ${{ matrix.toolchain }}
       uses: actions/upload-artifact@main
       with:
@@ -138,6 +144,12 @@ jobs:
           build/${{ matrix.toolchain }}/obot3/obot3_motor_9_full.bin
           build/${{ matrix.toolchain }}/obot3/obot3_usb_bootloader.elf
           build/${{ matrix.toolchain }}/obot3/obot3_usb_bootloader.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_enc_ubsan.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_enc_ubsan.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_enc_ubsan_full.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9_ubsan.elf
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9_ubsan.bin
+          build/${{ matrix.toolchain }}/obot3/obot3_motor_9_ubsan_full.bin
 
   test-obot3-control:
     timeout-minutes: 5
@@ -156,9 +168,56 @@ jobs:
         obot3/encoder/test/run.sh g++-14
         obot3/usb/test/run.sh g++-14
 
-  test-builds:
-    # 8 minutes with the obot3 tests, and the download of motor_util has taken 4
+  # The obot3 code on the host, see obot3/test/README.md
+  test-obot3-host:
     timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@main
+      with:
+        submodules: recursive
+    - name: install
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq g++-14 clang clang-tools clang-tidy llvm libclang-rt-dev ninja-build
+        g++-14 --version
+        clang++ --version
+    - name: tests with gcc
+      run: obot3/test/run.sh gcc -DCMAKE_CXX_COMPILER=g++-14
+    - name: tests with the floating point options of the firmware
+      if: ${{ !cancelled() }}
+      run: obot3/test/run.sh firmware-math -DCMAKE_CXX_COMPILER=g++-14
+    - name: tests with the address and undefined behavior sanitizers
+      if: ${{ !cancelled() }}
+      run: obot3/test/run.sh sanitize
+    - name: fuzz tests
+      if: ${{ !cancelled() }}
+      run: obot3/test/fuzz/run.sh 45
+    - name: clang-tidy
+      if: ${{ !cancelled() }}
+      run: obot3/test/tidy.sh
+    - name: lines that the tests run
+      if: ${{ !cancelled() }}
+      run: |
+        obot3/test/coverage.sh coverage | tee coverage.txt
+        { echo '```'; cut -c1-34,118-164 coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    - name: archive what the fuzz tests found, and the coverage report
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@main
+      with:
+        name: obot3 host tests
+        if-no-files-found: ignore
+        path: |
+          coverage
+          build/host-fuzz/fuzz/crash-*
+          build/host-fuzz/fuzz/timeout-*
+          build/host-fuzz/fuzz/oom-*
+          build/host-fuzz/fuzz/*.log
+
+  test-builds:
+    # 8 minutes with the obot3 tests, and the download of motor_util has taken 4;
+    # llvm has the obot3 tests once more, with the undefined behavior sanitizer
+    timeout-minutes: 30
     needs: [build, build-obot3]
     strategy:
       max-parallel: 1 # Ensures GCC and LLVM tests do not collide on the same physical hardware
@@ -344,6 +403,19 @@ jobs:
         set -x
         # the wheels' firmware with the settings of the rack's motor
         PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh motor 1-3.1 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_enc" motor_enc/load_motor_enc.sh
+
+    - name: test obot3 wheel encoder with the undefined behavior sanitizer
+      if: ${{ !cancelled() && matrix.toolchain == 'llvm' }}
+      run: |
+        set -x
+        # the same test on the firmware that notes undefined behavior as it runs: it has to find none
+        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh encoder 1-3.4.3 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_9_ubsan" motor_9/load_motor_9.sh --ubsan
+
+    - name: test obot3 motor with the undefined behavior sanitizer
+      if: ${{ !cancelled() && matrix.toolchain == 'llvm' }}
+      run: |
+        set -x
+        PYTHONPATH=/usr/share/motor-realtime obot3/motor_board/test_board.sh motor 1-3.1 "obot3 tmotor_driver ${{ matrix.toolchain }}/obot3_motor_enc_ubsan" motor_enc/load_motor_enc.sh --ubsan
 
     - name: test uart
       run: |

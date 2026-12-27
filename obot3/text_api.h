@@ -107,7 +107,7 @@ constexpr uint32_t float_to_text(float value, char* buffer) {
 }
 
 // The other way: [-]digits[.digits][e[-]digits], and nothing behind it but
-// spaces. False if the text is not that.
+// spaces. False if the text is not that, or a number too large for a float.
 constexpr bool text_to_float(const char* p, float& value) {
     const bool negative = *p == '-';
     if (*p == '-' || *p == '+') p++;
@@ -139,6 +139,7 @@ constexpr bool text_to_float(const char* p, float& value) {
     if (*p != 0) return false;
     for (; exponent > 0 && mantissa - mantissa == 0; exponent--) mantissa *= 10;
     for (; exponent < 0 && mantissa != 0; exponent++) mantissa /= 10;
+    if (mantissa - mantissa != 0) return false;     // more than a float holds: not the infinity that this made of it
     value = negative ? -mantissa : mantissa;
     return true;
 }

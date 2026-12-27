@@ -231,7 +231,7 @@ int main() {
         CHECK(host_read(1, 1000) == Bytes({'n', 'e', 'w'}));
     }
     // taken back while its packet was on the bus
-    device.send_text(names[4], 64);
+    device.send_text(names[5], 64);
     CHECK(host_in(1, data));
     device.cancel_text();
     device.sent(1);

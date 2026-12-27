@@ -45,7 +45,7 @@ inline constexpr Table table = make_table();
 export // x in radians, any range that fits an int32 of table steps
     inline Sincos sincos1(float x) {
     using namespace sincos_detail;
-    const float table_x = x * static_cast<float>(table_length / 2 / std::numbers::pi);
+    const float table_x = x * static_cast<float>(table_length / 2 / std::numbers::pi);      // NOLINT(bugprone-integer-division): half the table, which is even
     int32_t i = table_x;
     const float remainder_x = table_x - i;
     const float dx = remainder_x * static_cast<float>(2 * std::numbers::pi / table_length);

@@ -9,6 +9,7 @@
 #include "text_api.h"
 #include "usb/usb_text.h"
 #include "calibration/calibration_text.h"
+#include "ubsan/ubsan.h"
 
 // The firmware of an obot_g474 motor board with a motor, on USB: the wheels of
 // the robot among others. motor_board.h is the hardware, board_config.h of the
@@ -440,6 +441,8 @@ __attribute__((section(".isr_vector"), used)) constinit const auto vector_table 
 //   record, record=0                    starts the recorder and the test signal, stops them.
 //                                       At a start of the board it waits for the alignment
 //   $<packet>                           the gdb requests of text_api.h: memory
+//   ubsan, ubsan=0, ubsan_test          in a build with the undefined behavior sanitizer (ubsan/ubsan.h): what
+//                                       it found, forgets that, and one find on purpose. "off" in any other build
 //   go_to_bootloader=b007, reset        into the bootloader at the reset
 
 #define TUNE(name, value)         text_float(name, [] { return static_cast<float>(value); }, [](float v) { value = v; })
@@ -709,6 +712,13 @@ void text_request(const char* request, TextOut& out) {
         } else {
             out.put("no probe yet, or not a temperature");
         }
+    } else if (is("ubsan")) {
+        ubsan_text(out);
+    } else if (is("ubsan=0")) {
+        ubsan_clear();
+        out.put("ok");
+    } else if (is("ubsan_test")) {
+        out.put_number(static_cast<int64_t>(ubsan_self_test(32)));
     } else if (is("recorder")) {
         recorder_describe(out);
     } else if (is("record")) {

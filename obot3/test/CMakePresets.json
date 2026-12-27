@@ -1,0 +1,63 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../../build/host-${presetName}"
+    },
+    {
+      "name": "gcc",
+      "displayName": "The tests with gcc, as run.sh builds them",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "g++" }
+    },
+    {
+      "name": "firmware-math",
+      "displayName": "The tests with the floating point options of the firmware",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "g++", "OBOT3_FIRMWARE_MATH": "ON" }
+    },
+    {
+      "name": "sanitize",
+      "displayName": "The tests with the address and undefined behavior sanitizers",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "OBOT3_SANITIZE": "address,undefined" }
+    },
+    {
+      "name": "coverage",
+      "displayName": "The tests with a count of the lines that they run",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "OBOT3_COVERAGE": "ON" }
+    },
+    {
+      "name": "fuzz",
+      "displayName": "The fuzz tests, with the sanitizers",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "OBOT3_SANITIZE": "address,undefined", "OBOT3_FUZZ": "ON" }
+    },
+    {
+      "name": "tidy",
+      "displayName": "The compile commands and modules for clang-tidy",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "OBOT3_FUZZ": "ON", "OBOT3_WERROR": "OFF" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "gcc", "configurePreset": "gcc" },
+    { "name": "firmware-math", "configurePreset": "firmware-math" },
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "coverage", "configurePreset": "coverage" },
+    { "name": "fuzz", "configurePreset": "fuzz" },
+    { "name": "tidy", "configurePreset": "tidy" }
+  ],
+  "testPresets": [
+    { "name": "base", "hidden": true, "output": { "outputOnFailure": true } },
+    { "name": "gcc", "inherits": "base", "configurePreset": "gcc" },
+    { "name": "firmware-math", "inherits": "base", "configurePreset": "firmware-math" },
+    { "name": "sanitize", "inherits": "base", "configurePreset": "sanitize" },
+    { "name": "coverage", "inherits": "base", "configurePreset": "coverage" }
+  ]
+}

@@ -296,12 +296,28 @@ def test_modes(b):
         check(f"{what}: mode", b.integer("mode") == expected and b.integer("error") == 0, (b.text("mode"), hex(b.integer("error"))))
         return True
 
+    def velocity(seconds=0.3):
+        # motor_velocity is that of one pwm period, which is no or one count: from the position
+        p0, t0 = b.number("motor_position"), time.time()
+        time.sleep(seconds)
+        return (b.number("motor_position") - p0) / (time.time() - t0)
+
     b.send(motor.ModeDesired.Open)
     time.sleep(0.5)
-    if run("current", CURRENT, CURRENT, 0.1, current=0.15):
-        check("current: the current", abs(b.number("iq") - 0.15) < 0.15, b.text("iq"))
+    # A free motor is at the voltage limit soon, and there the current is gone: looked at right away, and at what
+    # it has done to the motor
+    if b.send(CURRENT, current=0.15):
+        first = [(b.number("iq"), b.number("vq")) for _ in range(5)]
+        time.sleep(0.1)
+        print("    iq, vq:", ", ".join(f"{iq:.3f} {vq:.2f}" for iq, vq in first), "and then", b.text("iq"), b.text("vq"))
+        check("current: mode", b.integer("mode") == CURRENT and b.integer("error") == 0, (b.text("mode"), hex(b.integer("error"))))
+        speed = velocity(0.1)
+        check("current: the current, or the speed that it gave, rad/s", max(abs(iq - 0.15) for iq, _ in first) < 0.1 or speed > 50, speed)
+    else:
+        print("    skipped: current, this motor module does not set it")
     run("damped", DAMPED, DAMPED, 1)
-    check("damped: slows down", abs(b.number("motor_velocity")) < 20, b.text("motor_velocity"))
+    slow = velocity()
+    check("damped: slows down, rad/s", abs(slow) < 20, slow)
     # the voltage is where the current is in the command. 0.5 V on 4 ohm
     if run("voltage", VOLTAGE, VOLTAGE, 0.3, current=0.5):
         check("voltage: the voltage", abs(b.number("vq") - 0.5) < 0.05 and abs(b.number("iq")) < 0.5, (b.text("vq"), b.text("iq")))
@@ -331,7 +347,8 @@ def test_modes(b):
         time.sleep(0.05)
     time.sleep(0.5)
     check("commands that are no numbers are dropped", b.integer("invalid_command_count") - dropped >= 5 * 400, b.integer("invalid_command_count") - dropped)
-    check("and the motor goes on as before", b.integer("mode") == VELOCITY and abs(b.number("motor_velocity") - 5) < 1.5 and b.integer("error") == 0, b.text("motor_velocity"))
+    after = velocity(0.5)
+    check("and the motor goes on as before", b.integer("mode") == VELOCITY and abs(after - 5) < 1.5 and b.integer("error") == 0, (b.text("mode"), hex(b.integer("error")), after))
     b.send(motor.ModeDesired.Open)
     time.sleep(0.3)
     check_ubsan(b, "after the modes")

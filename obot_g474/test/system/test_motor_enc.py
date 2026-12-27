@@ -159,25 +159,27 @@ class TestMotor(unittest.TestCase):
     def test_current_bandwidth(self):
         self.m.set_command_current_tuning(motor.TuningMode.Chirp, .3, 200, 0)
         self.m.write_saved_commands()
+        # One reading is from one period of the chirp, with some 10 samples in it at 1 kHz. And with
+        # this motor's resistance the gain is between -3.6 and -4.3 dB from 0.8 to 5 kHz, so there
+        # is no frequency to be found at which it goes through a level: it would be anywhere between
+        # 900 and 1200 Hz. What can be told is the gain and the phase around a frequency.
         time_start = time.time()
-        freq = np.array([])
-        mag = np.array([])
+        readings = []
         time.sleep(.1)
+        m = self.m.motors()[0]
         while(time.time() - time_start < 10):
-            freq = np.append(freq,[float(self.m.motors()[0]["dft_frequency"].get())])
-            mag = np.append(mag,[float(self.m.motors()[0]["dft_magnitude"].get())])
-
-
-        print(freq)
-        mag = 20*np.log10(mag)
-        print(mag)
-        skip= np.argmax(freq[2:] > 500)+2
-        print(skip)
-        i = np.argmax(mag[skip:] < -4) # resonance makes 3 not a good choice for motor_enc maxon motor
-        bw = freq[skip+i-1]
-        print("bandwidth = " + str(bw))
-        self.f.write("Benchmarkbandwidth 0 " + str(bw) + " Hz\n")
-        self.assertTrue(abs(bw - 1200) < 250)
+            readings.append([float(m[name].get()) for name in ("dft_frequency", "dft_magnitude", "dft_phase")])
+        freq, mag, phase = np.array(readings).T
+        new = np.append(True, np.diff(freq) != 0)
+        freq, mag, phase = freq[new], mag[new], np.degrees(phase[new])
+        for center, gain_expected, phase_expected in ((600, -3.1, -24), (1000, -3.8, -28), (1800, -4.2, -40)):
+            near = abs(freq - center) < 200
+            gain, angle = 20*np.log10(np.median(mag[near])), np.median(phase[near])
+            print("%d Hz: %.2f dB, %.1f deg from %d periods" % (center, gain, angle, np.count_nonzero(near)))
+            self.f.write("Benchmarkcurrent_gain_%dHz 0 %.4f A/A\n" % (center, 10**(gain/20)))
+            self.assertGreater(np.count_nonzero(near), 50)
+            self.assertLess(abs(gain - gain_expected), .8)
+            self.assertLess(abs(angle - phase_expected), 6)
 
     def test_logger(self):
         count = 0

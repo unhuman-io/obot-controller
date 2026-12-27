@@ -136,6 +136,10 @@ constexpr DFUStrings strings = {"Unhuman Inc.", "obot3 bootloader", serial, OBOT
 constinit DFUDevice<USBPort, Flash> dfu(strings);
 
 [[noreturn]] void bootloader() {
+    // The cycle counter is the clock here. Nothing else turns it on, and a debugger
+    // or the application before a reset is not always there to have done it
+    CoreDebug->DEMCR = CoreDebug->DEMCR | CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL = DWT->CTRL | DWT_CTRL_CYCCNTENA_Msk;
     device_rcc_clock_config<rcc_clock_init>();
     device_rcc_config<rcc_init>();
     device_pin_config<gpio_init>();

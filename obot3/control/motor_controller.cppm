@@ -1,5 +1,6 @@
 module;
 #include <cstdint>
+#include <limits>
 #include "../motorlib/motor_messages/motor_messages.h"
 
 export module control.motor_controller;
@@ -129,25 +130,34 @@ class ImpedanceController {
     float last_torque_desired_ = 0;
 };
 
-// The floats a mode uses must be finite for a command to be taken
+// The floats a mode uses must be numbers for a command to be taken, and of a size that
+// a command can have. One of 1e30 is finite too, but the controllers' arithmetic is
+// not after it: a gain times it is infinite, two of those cancel to no number at all,
+// and that stays in a controller's sums until its mode is left. So less than 1e9 in
+// rad, rad/s, A, V, Nm and the gains, which is beyond any motor and far from the end
+// of a float.
+inline constexpr float command_magnitude_max = 1e9f;
+constexpr bool command_number(float f) { return f > -command_magnitude_max && f < command_magnitude_max; }
+static_assert(command_number(0) && command_number(-1e8f) && !command_number(1e9f) && !command_number(-3e38f) && !command_number(control_infinity) &&
+              !command_number(-control_infinity) && !command_number(std::numeric_limits<float>::quiet_NaN()));
 constexpr bool motor_command_valid(const obot::MotorCommand& command) {
     switch (command.mode_desired) {
         case obot::CURRENT:
         case obot::PHASE_LOCK:
-            return is_finite(command.current_desired);
+            return command_number(command.current_desired);
         case obot::POSITION:
-            return is_finite(command.position_desired) && is_finite(command.velocity_desired) && is_finite(command.current_desired);
+            return command_number(command.position_desired) && command_number(command.velocity_desired) && command_number(command.current_desired);
         case obot::VELOCITY:
-            return is_finite(command.velocity_desired) && is_finite(command.current_desired);
+            return command_number(command.velocity_desired) && command_number(command.current_desired);
         case obot::TORQUE:
-            return is_finite(command.torque_desired) && is_finite(command.current_desired);
+            return command_number(command.torque_desired) && command_number(command.current_desired);
         case obot::IMPEDANCE:
-            return is_finite(command.impedance.position_desired) && is_finite(command.impedance.velocity_desired) &&
-                   is_finite(command.impedance.torque_desired) && is_finite(command.impedance.current_desired) &&
-                   is_finite(command.impedance.torque_dot_desired) && is_finite(command.impedance.stiffness) &&
-                   is_finite(command.impedance.damping);
+            return command_number(command.impedance.position_desired) && command_number(command.impedance.velocity_desired) &&
+                   command_number(command.impedance.torque_desired) && command_number(command.impedance.current_desired) &&
+                   command_number(command.impedance.torque_dot_desired) && command_number(command.impedance.stiffness) &&
+                   command_number(command.impedance.damping);
         case obot::VOLTAGE:
-            return is_finite(command.voltage.voltage_desired);
+            return command_number(command.voltage.voltage_desired);
         default:
             return true;
     }

@@ -1,0 +1,64 @@
+# clang-tidy for the obot3 code, run over the host build of obot3/test (its
+# README.md says how): the checks that find mistakes, without those about
+# style. CI wants no warning at all, so a check that is on here is one that
+# this code passes. One that is off has its reason next to it.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-misleading-indentation,
+  readability-redundant-control-flow,
+  cppcoreguidelines-slicing,
+  -bugprone-branch-clone,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-inc-dec-in-conditions,
+  -bugprone-incorrect-roundings,
+  -bugprone-narrowing-conversions,
+  -bugprone-reserved-identifier,
+  -bugprone-suspicious-memory-comparison,
+  -bugprone-switch-missing-default-case,
+  -cert-dcl16-c,
+  -cert-exp42-c,
+  -cert-flp30-c,
+  -cert-flp37-c,
+  -cert-int09-c,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -cert-err58-cpp,
+  -cert-msc32-c,
+  -cert-msc51-cpp,
+  -misc-const-correctness,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  -misc-redundant-expression,
+  -misc-unused-parameters,
+  -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  -portability-avoid-pragma-once,
+  -performance-enum-size
+# Why these are off:
+#   branch-clone, inc-dec-in-conditions   style
+#   incorrect-roundings              + 0.5 and a cast is how a positive float is rounded here, without the library's double
+#   suspicious-memory-comparison, exp42, flp37   the calibration is compared with the flash byte by byte: what was
+#                                    written has to be what is there
+#   easily-swappable-parameters      (address, length) and (lhs, rhs) are what a driver's functions take
+#   narrowing-conversions            the control code goes between counts and floats all the time, on purpose;
+#                                    the undefined behavior sanitizer checks the ones that do not fit
+#   reserved-identifier, dcl37, dcl51   the sanitizer's handlers and the linker script's symbols have such names
+#   switch-missing-default-case      a request that no case takes is refused behind the switch
+#   unused-parameters                a policy that does nothing still has the arguments of one that does
+#   dcl16, flp30                     style
+#   err33, err58, msc32, msc51       the tests' printf, statics and fixed random seeds
+#   redundant-expression             f - f == 0 is the test for a finite number that -ffast-math leaves alone
+#   int09                            an enum of request numbers has a value where the standard's numbers jump
+#   use-internal-linkage             what a module does not export is not seen outside of it already
+#   avoid-pragma-once                the headers here have it
+#   const-correctness, include-cleaner, non-private-member-variables, use-anonymous-namespace, enum-size   style
+WarningsAsErrors: '*'
+# the obot3 headers, and not motorlib's that are included through obot3/..
+HeaderFilterRegex: '/obot3/([a-z_0-9]+/)*[a-z_0-9]+\.h$'

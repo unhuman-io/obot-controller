@@ -162,6 +162,9 @@ endfunction()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_ubsan_device(device_stm32g474_ubsan device_stm32g474)
     set_source_files_properties(ubsan/ubsan_handlers.cpp PROPERTIES COMPILE_OPTIONS -fno-sanitize=all)
+    # memcpy.cpp is naked functions: the check for a missing return would put its code in front of
+    # their assembler, and with it another value in r0
+    set_source_files_properties(memcpy.cpp PROPERTIES COMPILE_OPTIONS -fno-sanitize=all)
     add_motor_board(obot3_motor_enc_ubsan motor_enc device_stm32g474_ubsan)
     add_motor_board(obot3_motor_9_ubsan motor_9 device_stm32g474_ubsan)
 endif()

@@ -49,6 +49,7 @@ constexpr MotorBoardConfig wheel_config(const char* name, float shunt, drv8323::
         // 6.6 Nm and 25 W: 20 to 45 deg C above the surroundings if it stays that long
         .current_limit = 10,
     };
+    c.inductance = .5e-3f;                  // on the q axis, .37e-3 on the d axis
     c.supervisor = {
         .align_current = 5,
         .align_time = 2,

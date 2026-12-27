@@ -23,6 +23,7 @@ import encoder.ichaus;
 import control.motor_controller;
 import control.supervisor;
 import control.winding;
+import control.zero_check;
 import control.clock;
 #include "board_temperature.h"
 
@@ -65,6 +66,7 @@ struct MotorBoardConfig {
     MotorControllerParam controller{};      // its rollover is the encoder's
     SupervisorParam supervisor{};
     WindingParam winding{};                 // for the motor's temperature, without a resistance there is none
+    float inductance = 0;                   // H of a phase, for the check of the electrical zero with the back emf. 0: none
     BoardTemperatureSensor temperature_sensor = BoardTemperatureSensor::NONE;       // by the board's revision
     int8_t encoder_dir = 1;                 // sign of the motor position against the encoder's
     int8_t phase_mode = 1;                  // -1: two motor wires swapped

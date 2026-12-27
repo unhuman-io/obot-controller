@@ -19,7 +19,9 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 # The tests check with their own CHECK, and the code's asserts stay on as well
-string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}")
+foreach(type RELWITHDEBINFO RELEASE MINSIZEREL)
+    string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_${type} "${CMAKE_CXX_FLAGS_${type}}")
+endforeach()
 
 set(OBOT3_SANITIZE "" CACHE STRING "Sanitizers for the tests, as -fsanitize takes them: address,undefined")
 option(OBOT3_COVERAGE "Count the lines that the tests run (gcc: gcovr, clang: llvm-cov)" OFF)

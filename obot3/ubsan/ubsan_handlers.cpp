@@ -14,10 +14,10 @@ namespace {
 #if defined(__arm__)
 inline uint32_t interrupts_off() {
     uint32_t state;
-    __asm__ volatile("mrs %0, primask\ncpsid i" : "=r"(state));
+    __asm__ volatile("mrs %0, primask\ncpsid i" : "=r"(state) : : "memory");
     return state;
 }
-inline void interrupts_restore(uint32_t state) { __asm__ volatile("msr primask, %0" : : "r"(state)); }
+inline void interrupts_restore(uint32_t state) { __asm__ volatile("msr primask, %0" : : "r"(state) : "memory"); }
 #else
 inline uint32_t interrupts_off() { return 0; }
 inline void interrupts_restore(uint32_t) {}
